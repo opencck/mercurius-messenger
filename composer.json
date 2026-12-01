@@ -9,6 +9,7 @@
         "ext-json": "*",
         "ext-mbstring": "*",
         "amphp/amp": "^3",
+        "amphp/file": "^3 || ^4",
         "amphp/http-client": "^5",
         "amphp/sync": "^2",
         "psr/log": "^3",

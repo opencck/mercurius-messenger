@@ -10,7 +10,7 @@ namespace Mercurius\Messenger;
  * and gets a second channel without changes in its code. It offers every optional interface: a chat whose channel
  * lacks one gets the failure that interface promises (null, false or a failed result).
  */
-final class RoutingChannel implements Channel, ForumChannel, PollChannel, ContactChannel, LocationChannel, RightsChannel
+final class RoutingChannel implements Channel, ForumChannel, PollChannel, ContactChannel, LocationChannel, RightsChannel, FileUploads
 {
     /** @param array<string, Channel> $byPrefix id prefix => channel */
     public function __construct(
@@ -104,6 +104,29 @@ final class RoutingChannel implements Channel, ForumChannel, PollChannel, Contac
     {
         return $this->of($chatId)->sendMedia($chatId, $kind, $fileName, $content, $caption, $threadId);
     }
+
+    /** A channel without uploads from the disk gets the file read into memory, within its own limit. */
+    public function sendMediaFrom(string $chatId, MediaKind $kind, string $fileName, string $path, ?string $caption = null, ?string $threadId = null): SendResult
+    {
+        $channel = $this->of($chatId);
+        if ($channel instanceof FileUploads) {
+            return $channel->sendMediaFrom($chatId, $kind, $fileName, $path, $caption, $threadId);
+        }
+        $content = @\file_get_contents($path);
+        return $content === false
+            ? SendResult::failed(SendErrorKind::NotFound, 'the file to upload is not readable')
+            : $channel->sendMedia($chatId, $kind, $fileName, $content, $caption, $threadId);
+    }
+
+    /** The limit of the default channel: the one files of the agent go through. */
+    public function uploadLimit(): int
+    {
+        $channel = $this->of('');
+        return $channel instanceof FileUploads ? $channel->uploadLimit() : self::IN_MEMORY_MAX;
+    }
+
+    /** a file a channel without uploads from the disk takes as a string */
+    public const IN_MEMORY_MAX = 20_000_000;
 
     public function sendLocation(string $chatId, float $latitude, float $longitude, ?string $threadId = null): SendResult
     {

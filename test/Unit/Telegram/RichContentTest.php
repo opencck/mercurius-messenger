@@ -35,6 +35,29 @@ final class RichContentTest extends AsyncTestCase
         return \is_string($raw) ? $raw : '';
     }
 
+    /**
+     * A file is uploaded from the disk as a stream: a video of hundreds of megabytes never sits in memory whole. The
+     * limit is that of the server: 50 MB of the cloud Bot API, 2000 MB of a local one.
+     */
+    public function testAFileGoesFromTheDiskUpToTheLimitOfTheServer(): void
+    {
+        $this->server->respondOk('sendVideo', ['message_id' => 9]);
+        $file = \sys_get_temp_dir() . \DIRECTORY_SEPARATOR . 'tg-' . \bin2hex(\random_bytes(6)) . '.mp4';
+        \file_put_contents($file, 'VIDEO-BYTES');
+        try {
+            $result = $this->channel()->sendMediaFrom('-1001', MediaKind::Video, 'clip.mp4', $file, 'Ролик', '119');
+        } finally {
+            @\unlink($file);
+        }
+
+        self::assertTrue($result->success);
+        self::assertStringContainsString('VIDEO-BYTES', $this->multipart('sendVideo'));
+        self::assertStringContainsString('clip.mp4', $this->multipart('sendVideo'));
+        self::assertSame(50_000_000, $this->channel()->uploadLimit());
+        $local = new TelegramChannel(new TelegramApi(FakeTelegramServer::TOKEN, $this->server->client(), 'http://telegram-api:8081'), 0.0);
+        self::assertSame(2_000_000_000, $local->uploadLimit());
+    }
+
     public function testEachMediaKindGoesByItsOwnMethodAndField(): void
     {
         foreach (MediaKind::cases() as $kind) {

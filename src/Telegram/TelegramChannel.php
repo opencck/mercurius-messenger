@@ -39,7 +39,7 @@ use function Amp\delay;
  * ref: docs/notes/hermes-agent-gateway-security.md, sections 3.6–3.7 — slot per chat, skipped intermediate edits,
  * plain-text fallback, local flood window, "message is not modified" as success.
  */
-final class TelegramChannel implements Channel, ForumChannel, PollChannel, ContactChannel, LocationChannel, RightsChannel
+final class TelegramChannel implements Channel, ForumChannel, PollChannel, ContactChannel, LocationChannel, RightsChannel, \Mercurius\Messenger\FileUploads
 {
     public const NAME = 'telegram';
     public const MAX_MESSAGE_LENGTH = 4096;
@@ -503,6 +503,16 @@ final class TelegramChannel implements Channel, ForumChannel, PollChannel, Conta
     public function sendMedia(string $chatId, \Mercurius\Messenger\MediaKind $kind, string $fileName, string $content, ?string $caption = null, ?string $threadId = null): SendResult
     {
         return $this->paced($chatId, fn(): array => $this->api->sendMedia($kind, $chatId, $fileName, $content, $caption, $threadId));
+    }
+
+    public function sendMediaFrom(string $chatId, \Mercurius\Messenger\MediaKind $kind, string $fileName, string $path, ?string $caption = null, ?string $threadId = null): SendResult
+    {
+        return $this->paced($chatId, fn(): array => $this->api->sendMediaFrom($kind, $chatId, $fileName, $path, $caption, $threadId));
+    }
+
+    public function uploadLimit(): int
+    {
+        return $this->api->uploadLimit();
     }
 
     public function sendLocation(string $chatId, float $latitude, float $longitude, ?string $threadId = null): SendResult

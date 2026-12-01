@@ -260,6 +260,41 @@ final class TelegramApi
         return self::expectArray($kind->method(), $this->call($kind->method(), [], $cancellation, null, $form));
     }
 
+    /** the largest file the cloud Bot API takes from a bot; a local server (--local) takes up to 2000 MB */
+    public const CLOUD_UPLOAD_MAX = 50_000_000;
+    public const LOCAL_UPLOAD_MAX = 2_000_000_000;
+
+    /** The largest file this server takes from a bot: a local server is any but the cloud one. */
+    public function uploadLimit(): int
+    {
+        return $this->baseUrl === self::DEFAULT_BASE_URL ? self::CLOUD_UPLOAD_MAX : self::LOCAL_UPLOAD_MAX;
+    }
+
+    /**
+     * Uploads a file from the disk as a stream by the method of its kind; the time grows with its size (a minute per
+     * 20 MB on top of the usual), so a large video is not cut by the timeout of a message.
+     *
+     * @return array<array-key, mixed> the message
+     */
+    public function sendMediaFrom(\Mercurius\Messenger\MediaKind $kind, string $chatId, string $fileName, string $path, ?string $caption = null, ?string $threadId = null, ?Cancellation $cancellation = null): array
+    {
+        $size = @\filesize($path);
+        if ($size === false) {
+            throw new TelegramException($kind->method(), \Mercurius\Messenger\SendErrorKind::NotFound, 0, 'the file to upload is not readable');
+        }
+        $form = new \Amp\Http\Client\Form();
+        $form->addField('chat_id', $chatId);
+        if ($threadId !== null && $threadId !== '') {
+            $form->addField('message_thread_id', $threadId);
+        }
+        if ($caption !== null) {
+            $form->addField('caption', $caption);
+        }
+        $form->addStream($kind->value, \Amp\Http\Client\StreamedContent::fromFile($path, 'application/octet-stream'), $fileName);
+
+        return self::expectArray($kind->method(), $this->call($kind->method(), [], $cancellation, $this->timeout + 60.0 * \ceil($size / 20_000_000), $form));
+    }
+
     /**
      * A message of the Bot API without a file: sendLocation, sendContact, sendPoll; the topic is added when given.
      *
