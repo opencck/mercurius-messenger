@@ -31,7 +31,7 @@ use Mercurius\Messenger\SendResult;
  * `file`, `location`, `contact`, `poll`, `typing`, `ack` (the id of the client's message).
  * From the client: `message` (text, reply_to, files: [{name, mime, content_base64}]) and `callback` (data, message_id).
  */
-final class WebsocketChannel implements Channel, PollChannel, ContactChannel, LocationChannel
+final class WebsocketChannel implements Channel, PollChannel, ContactChannel, LocationChannel, \Mercurius\Messenger\ChatKinds
 {
     public const NAME = 'ws';
     /** chats of this channel start with it, so a router can tell them from others */
@@ -244,6 +244,12 @@ final class WebsocketChannel implements Channel, PollChannel, ContactChannel, Lo
     public function typing(string $chatId): void
     {
         $this->deliver($chatId, ['type' => 'typing'], false);
+    }
+
+    /** Every chat of the WebSocket API is the private chat of one client. */
+    public function kindOf(string $chatId): \Mercurius\Messenger\ChatKind
+    {
+        return \Mercurius\Messenger\ChatKind::Private;
     }
 
     public function capabilities(): Capabilities

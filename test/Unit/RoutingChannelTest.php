@@ -6,6 +6,9 @@ namespace Mercurius\Messenger\Test\Unit;
 
 use Mercurius\Messenger\Capabilities;
 use Mercurius\Messenger\Channel;
+use Mercurius\Messenger\ChatCapabilities;
+use Mercurius\Messenger\ChatKind;
+use Mercurius\Messenger\ChatKinds;
 use Mercurius\Messenger\ReactionChannel;
 use Mercurius\Messenger\RoutingChannel;
 use Mercurius\Messenger\SessionStatus;
@@ -41,6 +44,16 @@ final class RoutingChannelTest extends TestCase
         self::assertFalse($routing->stopStream('ws:p1', 's1'));
         self::assertFalse($routing->sendEphemeral('ws:p1', 'u1', 'Только вам')->success);
         self::assertFalse($routing->setStatus('ws:p1', null, SessionStatus::Working));
+    }
+
+    public function testKindOfFollowsTheChannelOfTheChat(): void
+    {
+        $routing = new RoutingChannel($this->channelWith(4096), ['ws:' => new WebsocketChannel()]);
+
+        self::assertInstanceOf(ChatKinds::class, $routing);
+        self::assertInstanceOf(ChatCapabilities::class, $routing);
+        self::assertSame(ChatKind::Private, $routing->kindOf('ws:p1'));
+        self::assertNull($routing->kindOf('-1005'), 'the default channel does not tell kinds');
     }
 
     public function testOptionalInterfacesReachTheChannelThatHasThem(): void

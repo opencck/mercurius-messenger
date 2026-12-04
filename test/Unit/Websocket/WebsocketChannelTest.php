@@ -38,6 +38,11 @@ final class WebsocketChannelTest extends TestCase
         self::assertSame(['type' => 'edit', 'id' => $result->messageId, 'text' => 'Пока', 'buttons' => []], $client->frames[1]);
     }
 
+    public function testEveryChatIsPrivate(): void
+    {
+        self::assertSame(\Mercurius\Messenger\ChatKind::Private, (new WebsocketChannel())->kindOf('ws:p1'));
+    }
+
     public function testAButtonOverTheLimitIsRefusedWithoutAFrame(): void
     {
         $channel = new WebsocketChannel();

@@ -21,7 +21,9 @@ final class RoutingChannel implements
     StreamingChannel,
     ReactionChannel,
     EphemeralChannel,
-    SessionStatusChannel
+    SessionStatusChannel,
+    ChatKinds,
+    ChatCapabilities
 {
     /** @param array<string, Channel> $byPrefix id prefix => channel */
     public function __construct(
@@ -229,5 +231,11 @@ final class RoutingChannel implements
     public function capabilitiesOf(string $chatId): Capabilities
     {
         return $this->of($chatId)->capabilities();
+    }
+
+    public function kindOf(string $chatId): ?ChatKind
+    {
+        $channel = $this->of($chatId);
+        return $channel instanceof ChatKinds ? $channel->kindOf($chatId) : null;
     }
 }
