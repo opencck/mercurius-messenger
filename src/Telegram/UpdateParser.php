@@ -8,10 +8,13 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Mercurius\Messenger\Attachment;
 use Mercurius\Messenger\AttachmentKind;
+use Mercurius\Messenger\ChatKind;
+use Mercurius\Messenger\ChatMove;
 use Mercurius\Messenger\IncomingCallback;
 use Mercurius\Messenger\IncomingMembership;
 use Mercurius\Messenger\IncomingMessage;
 use Mercurius\Messenger\IncomingPost;
+use Mercurius\Messenger\RepliedMessage;
 
 /**
  * Converts a decoded Telegram `Update` into an `IncomingMessage`.
@@ -72,6 +75,7 @@ final class UpdateParser
         }
 
         $reply = self::arrayOrNull($message['reply_to_message'] ?? null);
+        $text = self::nonEmptyString($message['text'] ?? null) ?? self::nonEmptyString($message['caption'] ?? null) ?? '';
 
         return new IncomingMessage(
             channel: $this->channelName,
@@ -79,7 +83,7 @@ final class UpdateParser
             userId: $userId,
             userName: self::nonEmptyString($from['username'] ?? null),
             displayName: self::displayName($from),
-            text: self::nonEmptyString($message['text'] ?? null) ?? self::nonEmptyString($message['caption'] ?? null) ?? '',
+            text: $text,
             messageId: $messageId,
             replyToMessageId: $reply === null ? null : self::id($reply['message_id'] ?? null),
             isPrivateChat: ($chat['type'] ?? null) === 'private',
@@ -91,7 +95,115 @@ final class UpdateParser
             attachments: self::attachments($message, $messageId),
             repliedAttachments: $reply === null ? [] : self::attachments($reply, self::id($reply['message_id'] ?? null) ?? 'reply'),
             fromBot: $fromBot,
+            chatKind: self::chatKind($chat),
+            chatTitle: self::nonEmptyString($chat['title'] ?? null),
+            isForum: ($chat['is_forum'] ?? false) === true,
+            threadIsConversation: ($message['is_topic_message'] ?? false) === true,
+            topicName: $reply === null ? null : self::topicName($reply),
+            topicOpened: self::topicName($message),
+            forwarded: isset($message['forward_origin']) || isset($message['forward_from'])
+                || isset($message['forward_from_chat']) || isset($message['forward_date']),
+            quote: self::nonEmptyString(self::arrayOrNull($message['quote'] ?? null)['text'] ?? null),
+            replied: $reply === null ? null : self::replied($reply),
+            moved: self::moved($message, $chatId),
+            contentSummary: $text === '' ? self::summary($message) : null,
         );
+    }
+
+    /**
+     * Telegram chat types onto the three kinds; an unknown type is a group (several people may read it).
+     *
+     * @param array<array-key, mixed> $chat
+     */
+    private static function chatKind(array $chat): ChatKind
+    {
+        return match ($chat['type'] ?? null) {
+            'private' => ChatKind::Private,
+            'channel' => ChatKind::Channel,
+            default => ChatKind::Group,
+        };
+    }
+
+    /**
+     * The name of the topic a service message opened (`forum_topic_created`); a reply to the root of a topic carries
+     * it too.
+     *
+     * @param array<array-key, mixed> $message
+     */
+    private static function topicName(array $message): ?string
+    {
+        return self::nonEmptyString(self::arrayOrNull($message['forum_topic_created'] ?? null)['name'] ?? null);
+    }
+
+    /**
+     * The replied message; the root of a forum topic is the topic itself, not a message the sender answers.
+     *
+     * @param array<array-key, mixed> $reply
+     */
+    private static function replied(array $reply): ?RepliedMessage
+    {
+        $id = self::id($reply['message_id'] ?? null);
+        if ($id === null || isset($reply['forum_topic_created'])) {
+            return null;
+        }
+        $from = self::arrayOrNull($reply['from'] ?? null);
+        return new RepliedMessage(
+            messageId: $id,
+            authorId: $from === null ? null : self::id($from['id'] ?? null),
+            authorName: $from === null ? null : self::nonEmptyString($from['first_name'] ?? null),
+            text: self::nonEmptyString($reply['text'] ?? null) ?? self::nonEmptyString($reply['caption'] ?? null),
+        );
+    }
+
+    /**
+     * A group upgraded to a supergroup: the old group says where it went, the new one where it came from.
+     *
+     * @param array<array-key, mixed> $message
+     */
+    private static function moved(array $message, string $chatId): ?ChatMove
+    {
+        $to = self::id($message['migrate_to_chat_id'] ?? null);
+        if ($to !== null) {
+            return new ChatMove($chatId, $to);
+        }
+        $from = self::id($message['migrate_from_chat_id'] ?? null);
+        return $from === null ? null : new ChatMove($from, $chatId);
+    }
+
+    /** kind of media => the field of its detail, '' for none */
+    private const SUMMARY_KINDS = [
+        'sticker' => 'emoji',
+        'voice' => 'duration',
+        'video_note' => '',
+        'audio' => 'title',
+        'photo' => '',
+        'video' => '',
+        'animation' => '',
+        'document' => 'file_name',
+        'location' => '',
+        'contact' => '',
+        'poll' => 'question',
+    ];
+
+    /**
+     * What a message without text was, `<kind> <detail>` with the detail cut to 80 characters; the application
+     * words it in the language of the person.
+     *
+     * @param array<array-key, mixed> $message
+     */
+    private static function summary(array $message): ?string
+    {
+        foreach (self::SUMMARY_KINDS as $kind => $field) {
+            if (!isset($message[$kind])) {
+                continue;
+            }
+            $part = self::arrayOrNull($message[$kind]);
+            /** @var mixed $value */
+            $value = $field === '' || $part === null ? null : ($part[$field] ?? null);
+            $detail = \is_string($value) || \is_int($value) ? \trim(\mb_substr((string) $value, 0, 80)) : '';
+            return $detail === '' ? $kind : $kind . ' ' . $detail;
+        }
+        return null;
     }
 
     /**

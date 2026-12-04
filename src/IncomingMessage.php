@@ -9,7 +9,11 @@ use DateTimeImmutable;
 /**
  * A normalized incoming message, independent of the platform.
  *
- * Every field comes from the outside world: treat `text`, `userName` and `displayName` as untrusted data.
+ * Every field comes from the outside world: treat `text`, `userName`, `displayName`, `chatTitle`, `topicName`,
+ * `quote`, `replied` and `contentSummary` as untrusted data. The core reads the normalized fields; `raw` stays for
+ * details only one messenger has.
+ *
+ * spec: brief/channels.md#входящее-сообщение-без-сырых-полей
  */
 final readonly class IncomingMessage
 {
@@ -44,8 +48,33 @@ final readonly class IncomingMessage
         public array $repliedAttachments = [],
         /** the sender is another bot (only in groups, and only when the parser allows bots) */
         public bool $fromBot = false,
+        ?ChatKind $chatKind = null,
+        /** the name of the group or channel; null in a private chat */
+        public ?string $chatTitle = null,
+        /** the group has topics (Telegram forum) */
+        public bool $isForum = false,
+        /** the thread is a conversation of its own (a forum topic, a Slack thread), not only a reply chain */
+        public bool $threadIsConversation = false,
+        /** the name of the topic the message is in, when the messenger tells it */
+        public ?string $topicName = null,
+        /** a service message: a topic with this name was opened */
+        public ?string $topicOpened = null,
+        /** the text is what someone else wrote and the sender forwarded */
+        public bool $forwarded = false,
+        /** the piece of the replied message the sender selected */
+        public ?string $quote = null,
+        /** the message this one answers; null for no reply and for the root of a topic */
+        public ?RepliedMessage $replied = null,
+        /** the chat got a new id */
+        public ?ChatMove $moved = null,
+        /** what a message without text was, `<kind> <detail>` (`sticker 😀`, `voice 5`); null when it has text */
+        public ?string $contentSummary = null,
     ) {
+        $this->chatKind = $chatKind ?? ($isPrivateChat ? ChatKind::Private : ChatKind::Group);
     }
+
+    /** private chat, group or channel; when not given — by `isPrivateChat` */
+    public ChatKind $chatKind;
 
     /**
      * Key for deduplication across channels: `<channel>:<updateId>`.
