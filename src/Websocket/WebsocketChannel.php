@@ -37,6 +37,8 @@ final class WebsocketChannel implements Channel, PollChannel, ContactChannel, Lo
     /** chats of this channel start with it, so a router can tell them from others */
     public const PREFIX = 'ws:';
     public const TEXT_MAX = 65536;
+    /** the largest file sent to a client: it goes base64 in one frame */
+    public const UPLOAD_MAX = 20_000_000;
 
     /** @var array<string, array<int, Connection>> */
     private array $connections = [];
@@ -254,7 +256,16 @@ final class WebsocketChannel implements Channel, PollChannel, ContactChannel, Lo
 
     public function capabilities(): Capabilities
     {
-        return new Capabilities(true, self::TEXT_MAX, true, formatting: Formatting::Markdown, maxButtonDataBytes: self::MAX_BUTTON_DATA_BYTES);
+        return new Capabilities(
+            true,
+            self::TEXT_MAX,
+            true,
+            formatting: Formatting::Markdown,
+            maxButtonDataBytes: self::MAX_BUTTON_DATA_BYTES,
+            // a file goes in one frame, read into memory; an incoming one is kept in memory up to the limit of all files
+            uploadLimitBytes: self::UPLOAD_MAX,
+            downloadLimitBytes: $this->filesMax,
+        );
     }
 
     /** @param array<array-key, mixed> $file */

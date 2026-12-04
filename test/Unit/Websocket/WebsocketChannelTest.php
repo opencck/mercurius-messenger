@@ -38,6 +38,14 @@ final class WebsocketChannelTest extends TestCase
         self::assertSame(['type' => 'edit', 'id' => $result->messageId, 'text' => 'Пока', 'buttons' => []], $client->frames[1]);
     }
 
+    public function testFileLimitsAreThoseOfTheSocket(): void
+    {
+        $capabilities = (new WebsocketChannel())->capabilities();
+
+        self::assertSame(WebsocketChannel::UPLOAD_MAX, $capabilities->uploadLimitBytes);
+        self::assertSame(64_000_000, $capabilities->downloadLimitBytes);
+    }
+
     public function testEveryChatIsPrivate(): void
     {
         self::assertSame(\Mercurius\Messenger\ChatKind::Private, (new WebsocketChannel())->kindOf('ws:p1'));

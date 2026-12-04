@@ -69,6 +69,11 @@ final readonly class IncomingMessage
         public ?ChatMove $moved = null,
         /** what a message without text was, `<kind> <detail>` (`sticker 😀`, `voice 5`); null when it has text */
         public ?string $contentSummary = null,
+        /**
+         * who started the branch the message is in (the author of a forum topic, of the first message of a thread);
+         * a message in a branch the bot started is addressed to the bot
+         */
+        public ?string $threadStarterId = null,
     ) {
         $this->chatKind = $chatKind ?? ($isPrivateChat ? ChatKind::Private : ChatKind::Group);
     }
