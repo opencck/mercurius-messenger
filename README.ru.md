@@ -2,13 +2,13 @@
 
 [English](README.md) | **Русский** | [中文](README.cn.md)
 
-Единый интерфейс канала связи с нормализованной моделью сообщения и адаптер Telegram Bot API (webhook и long polling). Новые каналы — WebSocket или REST API, Slack, Bitrix24 — добавляются адаптерами.
+Единый интерфейс канала связи: нормализованная модель сообщения, возможности канала, необязательные возможности (темы, опросы, реакции, стрим ответа, сообщения для одного человека, статус сессии), маршрутизация между каналами, диспетчер чатов и канал WebSocket. Мессенджеры подключаются адаптерами в своих пакетах: [mercurius-messenger-telegram](https://github.com/opencck/mercurius-messenger-telegram) — Telegram; Slack и другие — следом.
 
 Часть проекта [Меркурий (Mercurius)](https://github.com/opencck/mercurius) — автономного персонального агента. Пакет не зависит от приложения Меркурия и может использоваться отдельно.
 
 **Статус:** ранняя разработка.
 
-**Стек:** PHP 8.2+, AMPHP v3, `amphp/http-client` 5.
+**Стек:** PHP 8.2+, AMPHP v3.
 
 ## Установка
 
@@ -23,54 +23,9 @@ composer require opencck/mercurius-messenger:dev-master
 
 ## Использование
 
-### Long polling
+### Адаптеры
 
-```php
-use Amp\Http\Client\HttpClientBuilder;
-use Mercurius\Messenger\IncomingMessage;
-use Mercurius\Messenger\MessageHandler;
-use Mercurius\Messenger\OutgoingMessage;
-use Mercurius\Messenger\Telegram\LongPolling;
-use Mercurius\Messenger\Telegram\TelegramApi;
-use Mercurius\Messenger\Telegram\TelegramChannel;
-use Mercurius\Messenger\Telegram\UpdateParser;
-
-$api = new TelegramApi(getenv('TELEGRAM_BOT_TOKEN'), HttpClientBuilder::buildDefault());
-$channel = new TelegramChannel($api);
-
-$handler = new class ($channel) implements MessageHandler {
-    public function __construct(private TelegramChannel $channel) {}
-
-    public function handle(IncomingMessage $message): void
-    {
-        $this->channel->typing($message->chatId);
-        $result = $this->channel->send(new OutgoingMessage($message->chatId, 'Вы написали: ' . $message->text));
-        if (!$result->success) {
-            // $result->errorKind, $result->retryAfter, $result->error
-        }
-    }
-};
-
-$me = $api->getMe();
-$polling = new LongPolling($api, new UpdateParser(botId: $me['id']), $handler);
-$polling->run(); // до $polling->stop() или отмены, переданной в run()
-```
-
-### Webhook
-
-HTTP-сервер — забота приложения; пакет обрабатывает тело запроса:
-
-```php
-use Mercurius\Messenger\Telegram\WebhookProcessor;
-use Mercurius\Messenger\Telegram\WebhookRequestValidator;
-
-$api->setWebhook('https://example.com/telegram', $secret, ['message']);
-$webhook = new WebhookProcessor($secret, new UpdateParser(), $handler);
-
-// в обработчике запроса:
-$accepted = $webhook->process($request->getHeader(WebhookRequestValidator::SECRET_HEADER), $body);
-// false — ответить 403; true — ответить 200 (обработчики работают уже после ответа)
-```
+Мессенджер — отдельный пакет: он реализует `Channel` (и те необязательные интерфейсы, которые поддерживает) и переводит свои обновления в `IncomingMessage`. Каждый адаптер прогоняет `Testing\ChannelContract` — общий тест договора канала — на поддельном сервере своего мессенджера.
 
 ### Ответ по мере генерации
 
@@ -105,36 +60,33 @@ $ws->detach('ws:p1', $key);
 
 | Тип | Назначение |
 |-----|------------|
-| `Channel` | `name()`, `send(OutgoingMessage): SendResult`, `edit(chatId, messageId, text, ParseMode = Plain, buttons = []): SendResult` (у сообщения остаются ровно эти кнопки), `answerCallback(callbackId, text, alert)`, `sendFile(chatId, fileName, content, caption, threadId): SendResult`, `sendMedia(chatId, MediaKind, fileName, content, caption, threadId)` (документ, фото, аудио, видео, голосовое, анимация), `download(fileId, maxBytes): ?string` (входящий файл; null — больше предела или не скачался), `delete(chatId, messageId)`, `leave(chatId)`; `typing(chatId)`, `capabilities(): Capabilities` (`canEdit`, `maxMessageLength`, `supportsButtons`) |
+| `Channel` | `name()`, `send(OutgoingMessage): SendResult`, `edit(chatId, messageId, text, ParseMode = Plain, buttons = []): SendResult` (у сообщения остаются ровно эти кнопки), `answerCallback(callbackId, text, alert)`, `sendFile(chatId, fileName, content, caption, threadId): SendResult`, `sendMedia(chatId, MediaKind, fileName, content, caption, threadId)` (документ, фото, аудио, видео, голосовое, анимация), `download(fileId, maxBytes): ?string` (входящий файл; null — больше предела или не скачался), `delete(chatId, messageId)`, `leave(chatId)`; `typing(chatId)`, `capabilities(): Capabilities` |
 | `ForumChannel` (необязательный) | темы форума: `createTopic(chatId, name): ?string` (номер темы), `editTopic`, `closeTopic`, `reopenTopic`, `deleteTopic` — без исключений, при неудаче false или null |
 | `RightsChannel` (необязательный) | `rights(chatId): ?BotRights` — статус бота в группе, видит ли он все сообщения (режим приватности выключен или он администратор), может ли управлять темами и удалять их; при неудаче null |
 | `PollChannel`, `ContactChannel`, `LocationChannel` (необязательные) | `sendPoll(chatId, question, options, anonymous, multiple, threadId)`, `sendContact(chatId, phone, firstName, lastName, threadId)`, `sendLocation(chatId, latitude, longitude, threadId)`; проверка — `instanceof`. `RoutingChannel` предлагает все и отвечает неудачей для чата канала, у которого такого нет |
-| `IncomingMessage` | неизменяемое нормализованное сообщение: channel, chatId, userId, userName, displayName, text, messageId, replyToMessageId, isPrivateChat, receivedAt, updateId (`dedupeKey()`), threadId, isEdited, raw, attachments (`Attachment`), repliedAttachments (файлы сообщения, на которое это ответ) |
+| `Capabilities`, `Formatting` | что умеет канал: правка, длина сообщения, кнопки и их пределы, удаление, диалект разметки (`telegram-html`, `slack-mrkdwn`, `markdown`, `plain`), интервал отправки, текст в «печатает», треды, темы, пределы файлов; всё, кроме первых трёх полей, — с умолчаниями |
+| `StreamingChannel`, `ReactionChannel`, `EphemeralChannel`, `SessionStatusChannel` (необязательные) | нативный стрим ответа (`startStream`, `appendStream`, `stopStream`), реакция на сообщение, сообщение, которое видит один человек, состояние агента в беседе (`SessionStatus`); `RoutingChannel` предлагает их все |
+| `ChatKind`, `RepliedMessage`, `ChatMove` | нормализованные части `IncomingMessage`: личный чат, группа или канал; сообщение, на которое ответ (автор, текст); чат, получивший новый id |
+| `RoutingChannel` | один `Channel` поверх нескольких: чат, id которого начинается с приставки (`ws:`), уходит своему каналу, остальное — каналу по умолчанию; `capabilitiesOf(chatId)` — возможности канала этого чата |
+| `Testing\ChannelContract` | абстрактный тест PHPUnit, который проходит каждый канал; наследник задаёт `channel()` и `chatId()` |
+| `IncomingMessage` | неизменяемое нормализованное сообщение: channel, chatId, userId, userName, displayName, text, messageId, replyToMessageId, isPrivateChat, receivedAt, updateId (`dedupeKey()`), threadId, isEdited, raw, attachments (`Attachment`), repliedAttachments (файлы сообщения, на которое это ответ), chatKind, chatTitle, isForum, threadIsConversation, topicName, topicOpened, forwarded, quote, replied, moved, contentSummary (чем было сообщение без текста) |
 | `Attachment`, `AttachmentKind` | файл, пришедший с сообщением: вид (`voice`, `audio`, `video_note`, `photo`, `video`, `animation`, `document`), fileId для `Channel::download`, fileName, mimeType, size, duration, width, height, forwarded; фото — самый большой размер, стикеры пропускаются |
 | `OutgoingMessage` | chatId, text, replyToMessageId, `ParseMode` (`plain`, `markdown`, `html`, `markdown_v2`), threadId, disableLinkPreview, buttons (ряды `Button`) |
-| `Button` | кнопка под сообщением: текст и до 64 байт данных нажатия |
+| `Button` | кнопка под сообщением: текст и до 2000 байт данных нажатия; предел канала — `Capabilities::$maxButtonDataBytes` (Telegram — 64), сверх него `send` и `edit` возвращают неудачный `SendResult`, не обращаясь к мессенджеру |
 | `IncomingCallback`, `CallbackHandler` | нажатие кнопки и его обработчик; нажатия идут в обход очереди чата (`ChatDispatcher::dispatchCallback`) |
 | `IncomingPost`, `PostHandler` | пост канала, где бот — администратор, или его правка (`channel_post`, `edited_channel_post`); в обход очереди чата (`ChatDispatcher::dispatchPost`) |
 | `IncomingMembership`, `MembershipHandler` | бота добавили в чат или убрали из него (`my_chat_member`), кто это сделал и права администратора (`rights`: `can_post_messages`…); тоже в обход очереди чата (`ChatDispatcher::dispatchMembership`). Long polling запрашивает это по умолчанию; в `setWebhook` передайте `my_chat_member` сами |
 | `SendResult` | `ok()` / `failed()`: success, messageId, continuationMessageIds (текст разбит), `SendErrorKind` (`too_long`, `bad_format`, `forbidden`, `not_found`, `rate_limited`, `transient`, `unknown`), retryAfter, error |
 | `MessageHandler` | `handle(IncomingMessage): void` — реализует приложение |
 | `ChatDispatcher` | вызывает обработчик: чаты параллельно, один чат по порядку; очередь чата ограничена; с `splitDelay` (секунды) текст, который клиент разрезал на пределе, склеивается: часть от `splitThreshold` (4000) символов ждёт следующую от того же человека в том же чате и теме |
-| `UpdateParser` | с `allowBots: true` сообщения других ботов в группах приходят с флагом `IncomingMessage::$fromBot`; личное сообщение бота и свои — никогда |
 | `Deduplicator` | ограниченный LRU последних id обновлений; с `firstSeen` (замыкание над хранилищем, например таблицей базы) повторная доставка после перезапуска тоже отбрасывается, а сбой хранилища пропускает обновление |
 | `TextSplitter` | режет текст по абзацам и строкам, сохраняет блоки кода ```; длина в UTF-16 |
-| `Telegram\MarkdownToTelegramHtml` | переводит обычный Markdown языковых моделей (`ParseMode::Markdown`) в HTML Telegram; работает и с недописанным текстом потока |
-| `Telegram\TelegramApi` | тонкий асинхронный клиент Bot API; ошибки — `TelegramException` с `SendErrorKind`; токен не попадает в ошибки; работает с локальным `telegram-bot-api` (`baseUrl`): в режиме `--local` `getFile` отдаёт путь на диске сервера, его читает замыкание `localFile`, которое передаёт приложение |
-| `Telegram\TelegramChannel` | `Channel` для Telegram: разбиение по 4096 единиц UTF-16, повтор плоским текстом при отказе разметки, не чаще раза в секунду на чат, локальное окно flood после 429, правка без изменений — пустая операция |
-| `Telegram\UpdateParser` | Telegram `Update` → `?IncomingMessage` (текст или подпись, вложения; боты, посты каналов и правки, если не включены, отбрасываются); `parseCallback()` → `?IncomingCallback`; `parseMembership()` → `?IncomingMembership`; `parsePost()` → `?IncomingPost` |
-| `Telegram\LongPolling` | цикл `getUpdates` с учётом offset, дедупликацией, паузами при ошибках и `stop()` |
-| `Telegram\WebhookProcessor`, `Telegram\WebhookRequestValidator` | обработка тела webhook и проверка секрета за постоянное время |
 
 ## Проверки
 
 ```bash
 composer install
 composer check             # юнит-тесты, PHPStan (max), Psalm (уровень 1)
-composer test-integration  # вызывает настоящий Bot API; нужен TELEGRAM_BOT_TOKEN
 ```
 
 ## Лицензия

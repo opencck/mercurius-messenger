@@ -6,7 +6,6 @@ namespace Mercurius\Messenger\Test\Unit;
 
 use Amp\PHPUnit\AsyncTestCase;
 use Mercurius\Messenger\ChatDispatcher;
-use Mercurius\Messenger\Telegram\UpdateParser;
 use Mercurius\Messenger\Test\Support\RecordingHandler;
 
 final class ChatDispatcherTest extends AsyncTestCase
@@ -15,16 +14,12 @@ final class ChatDispatcherTest extends AsyncTestCase
     {
         $handler = new RecordingHandler();
         $dispatcher = new ChatDispatcher($handler, maxQueuePerChat: 2);
-        $parser = new UpdateParser();
 
         $accepted = [];
         foreach ([1, 2, 3] as $id) {
-            $message = $parser->parse(RecordingHandler::update($id, '10', "m{$id}"));
-            self::assertNotNull($message);
-            $accepted[] = $dispatcher->dispatch($message);
+            $accepted[] = $dispatcher->dispatch(RecordingHandler::message($id, '10', "m{$id}"));
         }
-        $other = $parser->parse(RecordingHandler::update(4, '20', 'other chat'));
-        self::assertNotNull($other);
+        $other = RecordingHandler::message(4, '20', 'other chat');
 
         self::assertSame([true, true, false], $accepted);
         self::assertTrue($dispatcher->dispatch($other), 'the limit is per chat');
@@ -40,9 +35,8 @@ final class ChatDispatcherTest extends AsyncTestCase
     {
         $handler = new RecordingHandler();
         $dispatcher = new ChatDispatcher($handler, splitDelay: 0.05);
-        $parser = new UpdateParser();
         $long = str_repeat('слово ', 680);
-        $message = static fn(int $id, string $chat, string $text): \Mercurius\Messenger\IncomingMessage => $parser->parse(RecordingHandler::update($id, $chat, $text)) ?? throw new \LogicException('not parsed');
+        $message = static fn(int $id, string $chat, string $text): \Mercurius\Messenger\IncomingMessage => RecordingHandler::message($id, $chat, $text);
 
         $dispatcher->dispatch($message(1, '10', $long));
         $dispatcher->dispatch($message(2, '10', $long));

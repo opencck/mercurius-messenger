@@ -1,22 +1,20 @@
 {
     "name": "opencck/mercurius-messenger",
-    "description": "Unified messaging channel interface with a normalized message model and an async Telegram Bot API adapter (webhook and long polling) on AMPHP v3",
+    "description": "Unified messaging channel interface for AMPHP v3: a normalized message model, capabilities, optional features, routing, a chat dispatcher and a WebSocket channel; messenger adapters live in their own packages",
     "type": "library",
     "license": "MIT",
-    "keywords": ["amphp", "async", "telegram", "bot", "messenger", "chat", "agent"],
+    "keywords": ["amphp", "async", "messenger", "chat", "bot", "agent"],
     "require": {
         "php": ">=8.2",
         "ext-json": "*",
         "ext-mbstring": "*",
         "amphp/amp": "^3",
-        "amphp/file": "^3 || ^4",
-        "amphp/http-client": "^5",
-        "amphp/sync": "^2",
         "psr/log": "^3",
         "revolt/event-loop": "^1"
     },
     "suggest": {
-        "phpunit/phpunit": "to run Mercurius\\Messenger\\Testing\\ChannelContract against a channel of your own"
+        "phpunit/phpunit": "to run Mercurius\\Messenger\\Testing\\ChannelContract against a channel of your own",
+        "opencck/mercurius-messenger-telegram": "the Telegram Bot API adapter"
     },
     "require-dev": {
         "amphp/phpunit-util": "^3",
@@ -44,7 +42,6 @@
     },
     "scripts": {
         "test": "php -d zend.assertions=1 -d assert.exception=1 vendor/bin/phpunit --exclude-group integration",
-        "test-integration": "php -d zend.assertions=1 -d assert.exception=1 vendor/bin/phpunit --group integration",
         "phpstan": "phpstan analyse --no-progress --memory-limit=1G",
         "psalm": "psalm --no-progress --show-info=false",
         "check": [

@@ -51,21 +51,21 @@ final class RecordingHandler implements MessageHandler
         return \array_map(static fn (IncomingMessage $m): string => $m->text, $this->handled);
     }
 
-    /**
-     * @param array<string, mixed> $override
-     * @return array<string, mixed>
-     */
-    public static function update(int $updateId, string $chatId, string $text, array $override = []): array
+    /** A private text message of a chat, as a channel would give it. */
+    public static function message(int $updateId, string $chatId, string $text): IncomingMessage
     {
-        return [
-            'update_id' => $updateId,
-            'message' => \array_merge([
-                'message_id' => $updateId * 10,
-                'date' => 1_763_280_000,
-                'chat' => ['id' => (int) $chatId, 'type' => 'private'],
-                'from' => ['id' => (int) $chatId, 'is_bot' => false, 'first_name' => 'User'],
-                'text' => $text,
-            ], $override),
-        ];
+        return new IncomingMessage(
+            channel: 'test',
+            chatId: $chatId,
+            userId: $chatId,
+            userName: null,
+            displayName: 'User',
+            text: $text,
+            messageId: (string) ($updateId * 10),
+            replyToMessageId: null,
+            isPrivateChat: true,
+            receivedAt: new \DateTimeImmutable('@1763280000'),
+            updateId: (string) $updateId,
+        );
     }
 }
