@@ -10,7 +10,18 @@ namespace Mercurius\Messenger;
  * and gets a second channel without changes in its code. It offers every optional interface: a chat whose channel
  * lacks one gets the failure that interface promises (null, false or a failed result).
  */
-final class RoutingChannel implements Channel, ForumChannel, PollChannel, ContactChannel, LocationChannel, RightsChannel, FileUploads
+final class RoutingChannel implements
+    Channel,
+    ForumChannel,
+    PollChannel,
+    ContactChannel,
+    LocationChannel,
+    RightsChannel,
+    FileUploads,
+    StreamingChannel,
+    ReactionChannel,
+    EphemeralChannel,
+    SessionStatusChannel
 {
     /** @param array<string, Channel> $byPrefix id prefix => channel */
     public function __construct(
@@ -154,6 +165,48 @@ final class RoutingChannel implements Channel, ForumChannel, PollChannel, Contac
     public function typing(string $chatId): void
     {
         $this->of($chatId)->typing($chatId);
+    }
+
+    public function startStream(string $chatId, ?string $threadId, string $text): ?string
+    {
+        $channel = $this->of($chatId);
+        return $channel instanceof StreamingChannel ? $channel->startStream($chatId, $threadId, $text) : null;
+    }
+
+    public function appendStream(string $chatId, string $streamId, string $delta): bool
+    {
+        $channel = $this->of($chatId);
+        return $channel instanceof StreamingChannel && $channel->appendStream($chatId, $streamId, $delta);
+    }
+
+    public function stopStream(string $chatId, string $streamId, ?string $finalText = null): bool
+    {
+        $channel = $this->of($chatId);
+        return $channel instanceof StreamingChannel && $channel->stopStream($chatId, $streamId, $finalText);
+    }
+
+    public function react(string $chatId, string $messageId, string $emoji): bool
+    {
+        $channel = $this->of($chatId);
+        return $channel instanceof ReactionChannel && $channel->react($chatId, $messageId, $emoji);
+    }
+
+    public function unreact(string $chatId, string $messageId, string $emoji): bool
+    {
+        $channel = $this->of($chatId);
+        return $channel instanceof ReactionChannel && $channel->unreact($chatId, $messageId, $emoji);
+    }
+
+    public function sendEphemeral(string $chatId, string $userId, string $text, ?string $threadId = null): SendResult
+    {
+        $channel = $this->of($chatId);
+        return $channel instanceof EphemeralChannel ? $channel->sendEphemeral($chatId, $userId, $text, $threadId) : self::unsupported();
+    }
+
+    public function setStatus(string $chatId, ?string $threadId, SessionStatus $status): bool
+    {
+        $channel = $this->of($chatId);
+        return $channel instanceof SessionStatusChannel && $channel->setStatus($chatId, $threadId, $status);
     }
 
     private static function unsupported(): SendResult

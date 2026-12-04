@@ -15,6 +15,7 @@ use Mercurius\Messenger\ForumChannel;
 use Mercurius\Messenger\Formatting;
 use Mercurius\Messenger\LocationChannel;
 use Mercurius\Messenger\PollChannel;
+use Mercurius\Messenger\ReactionChannel;
 use Mercurius\Messenger\RightsChannel;
 use Mercurius\Messenger\OutgoingMessage;
 use Mercurius\Messenger\ParseMode;
@@ -40,7 +41,7 @@ use function Amp\delay;
  * ref: docs/notes/hermes-agent-gateway-security.md, sections 3.6–3.7 — slot per chat, skipped intermediate edits,
  * plain-text fallback, local flood window, "message is not modified" as success.
  */
-final class TelegramChannel implements Channel, ForumChannel, PollChannel, ContactChannel, LocationChannel, RightsChannel, \Mercurius\Messenger\FileUploads
+final class TelegramChannel implements Channel, ForumChannel, PollChannel, ContactChannel, LocationChannel, RightsChannel, \Mercurius\Messenger\FileUploads, ReactionChannel
 {
     public const NAME = 'telegram';
     public const MAX_MESSAGE_LENGTH = 4096;
@@ -498,6 +499,37 @@ final class TelegramChannel implements Channel, ForumChannel, PollChannel, Conta
             return true;
         } catch (TelegramException $e) {
             $this->logger->notice('Telegram topic was not changed', ['method' => $method, 'chat_id' => $chatId, 'error' => $e->getMessage()]);
+
+            return false;
+        }
+    }
+
+    /**
+     * The bot's reaction on a message. A bot sets one reaction; taking it back clears the bot's reactions.
+     *
+     * spec: brief/channels.md#возможности-канала
+     * ref: references/hermes-agent/plugins/platforms/telegram/adapter.py@e96221fa:L6468-L6480 (_set_reaction) — one
+     *      emoji by setMessageReaction, an empty reaction clears it, a failure is logged at debug level and gives false
+     */
+    public function react(string $chatId, string $messageId, string $emoji): bool
+    {
+        return $this->reaction($chatId, $messageId, [$emoji]);
+    }
+
+    public function unreact(string $chatId, string $messageId, string $emoji): bool
+    {
+        return $this->reaction($chatId, $messageId, []);
+    }
+
+    /** @param list<string> $emoji */
+    private function reaction(string $chatId, string $messageId, array $emoji): bool
+    {
+        try {
+            $this->api->setMessageReaction($chatId, $messageId, $emoji);
+
+            return true;
+        } catch (TelegramException $e) {
+            $this->logger->debug('Telegram reaction failed', ['chat_id' => $chatId, 'error' => $e->getMessage()]);
 
             return false;
         }

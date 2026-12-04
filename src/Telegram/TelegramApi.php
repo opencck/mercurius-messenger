@@ -180,6 +180,20 @@ final class TelegramApi
     }
 
     /**
+     * Sets the reactions of the bot on a message; an empty list takes them back.
+     *
+     * @param list<string> $emoji
+     */
+    public function setMessageReaction(string $chatId, string $messageId, array $emoji, ?Cancellation $cancellation = null): void
+    {
+        $this->call('setMessageReaction', [
+            'chat_id' => self::chatId($chatId),
+            'message_id' => (int) $messageId,
+            'reaction' => \array_map(static fn (string $one): array => ['type' => 'emoji', 'emoji' => $one], $emoji),
+        ], $cancellation);
+    }
+
+    /**
      * @return array<array-key, mixed> the `ChatMember` object
      */
     public function getChatMember(string $chatId, string $userId, ?Cancellation $cancellation = null): array
