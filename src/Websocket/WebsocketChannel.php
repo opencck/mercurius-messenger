@@ -151,8 +151,15 @@ final class WebsocketChannel implements Channel, PollChannel, ContactChannel, Lo
         return self::NAME;
     }
 
+    /** the same limit as Telegram: the application builds one set of buttons for both */
+    public const MAX_BUTTON_DATA_BYTES = 64;
+
     public function send(OutgoingMessage $message): SendResult
     {
+        $tooLong = Button::overLimit($message->buttons, self::MAX_BUTTON_DATA_BYTES);
+        if ($tooLong !== null) {
+            return $tooLong;
+        }
         $id = 'm' . $this->next++;
         $this->deliver($message->chatId, [
             'type' => 'message',
@@ -167,6 +174,10 @@ final class WebsocketChannel implements Channel, PollChannel, ContactChannel, Lo
 
     public function edit(string $chatId, string $messageId, string $text, \Mercurius\Messenger\ParseMode $parseMode = \Mercurius\Messenger\ParseMode::Plain, array $buttons = []): SendResult
     {
+        $tooLong = Button::overLimit($buttons, self::MAX_BUTTON_DATA_BYTES);
+        if ($tooLong !== null) {
+            return $tooLong;
+        }
         $this->deliver($chatId, ['type' => 'edit', 'id' => $messageId, 'text' => $text, 'buttons' => self::buttons($buttons)]);
         return SendResult::ok($messageId);
     }
@@ -237,7 +248,7 @@ final class WebsocketChannel implements Channel, PollChannel, ContactChannel, Lo
 
     public function capabilities(): Capabilities
     {
-        return new Capabilities(true, self::TEXT_MAX, true, formatting: Formatting::Markdown, maxButtonDataBytes: 64);
+        return new Capabilities(true, self::TEXT_MAX, true, formatting: Formatting::Markdown, maxButtonDataBytes: self::MAX_BUTTON_DATA_BYTES);
     }
 
     /** @param array<array-key, mixed> $file */

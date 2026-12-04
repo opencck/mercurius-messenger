@@ -38,6 +38,18 @@ final class WebsocketChannelTest extends TestCase
         self::assertSame(['type' => 'edit', 'id' => $result->messageId, 'text' => 'Пока', 'buttons' => []], $client->frames[1]);
     }
 
+    public function testAButtonOverTheLimitIsRefusedWithoutAFrame(): void
+    {
+        $channel = new WebsocketChannel();
+        $client = self::connection();
+        $channel->attach('ws:p1', $client);
+        $rows = [[new Button('x', \str_repeat('a', 65))]];
+
+        self::assertFalse($channel->send(new OutgoingMessage('ws:p1', 'Привет', buttons: $rows))->success);
+        self::assertFalse($channel->edit('ws:p1', 'm1', 'Пока', buttons: $rows)->success);
+        self::assertSame([], $client->frames);
+    }
+
     public function testMessagesWhileNobodyIsConnectedWaitForTheClient(): void
     {
         $channel = new WebsocketChannel(outboxMax: 2);

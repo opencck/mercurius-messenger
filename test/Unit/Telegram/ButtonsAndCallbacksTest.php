@@ -10,6 +10,7 @@ use Mercurius\Messenger\CallbackHandler;
 use Mercurius\Messenger\ChatDispatcher;
 use Mercurius\Messenger\IncomingCallback;
 use Mercurius\Messenger\OutgoingMessage;
+use Mercurius\Messenger\SendErrorKind;
 use Mercurius\Messenger\Telegram\TelegramApi;
 use Mercurius\Messenger\Telegram\TelegramChannel;
 use Mercurius\Messenger\Telegram\UpdateParser;
@@ -50,10 +51,18 @@ final class ButtonsAndCallbacksTest extends AsyncTestCase
         self::assertSame(['inline_keyboard' => []], $markup);
     }
 
-    public function testCallbackDataLongerThan64BytesIsRejected(): void
+    public function testButtonLongerThan64BytesIsRefusedWithoutCallingTelegram(): void
     {
-        $this->expectException(\InvalidArgumentException::class);
-        new Button('x', str_repeat('a', 65));
+        $rows = [[new Button('x', str_repeat('a', 65))]];
+
+        $sent = $this->channel()->send(new OutgoingMessage('1001', 'Подтвердите', buttons: $rows));
+        $edited = $this->channel()->edit('1001', '5', 'Решено', buttons: $rows);
+
+        self::assertFalse($sent->success);
+        self::assertSame(SendErrorKind::BadFormat, $sent->errorKind);
+        self::assertFalse($edited->success);
+        self::assertSame([], $this->server->params('sendMessage'));
+        self::assertSame([], $this->server->params('editMessageText'));
     }
 
     public function testAnswerCallback(): void

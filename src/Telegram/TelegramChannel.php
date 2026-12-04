@@ -90,6 +90,7 @@ final class TelegramChannel implements Channel, ForumChannel, PollChannel, Conta
             maxMessageLength: self::MAX_MESSAGE_LENGTH,
             supportsButtons: true,
             formatting: Formatting::TelegramHtml,
+            maxButtonDataBytes: self::MAX_BUTTON_DATA_BYTES,
             minSendInterval: $this->minSendInterval,
             topics: true,
             uploadLimitBytes: $this->uploadLimit(),
@@ -97,8 +98,15 @@ final class TelegramChannel implements Channel, ForumChannel, PollChannel, Conta
         );
     }
 
+    /** Telegram takes at most 64 bytes of callback data. */
+    public const MAX_BUTTON_DATA_BYTES = 64;
+
     public function send(OutgoingMessage $message): SendResult
     {
+        $tooLong = Button::overLimit($message->buttons, self::MAX_BUTTON_DATA_BYTES);
+        if ($tooLong !== null) {
+            return $tooLong;
+        }
         $chunks = $this->splitter->split($message->text);
         if ($chunks === []) {
             return SendResult::failed(SendErrorKind::Unknown, 'Message text is empty');
@@ -140,6 +148,10 @@ final class TelegramChannel implements Channel, ForumChannel, PollChannel, Conta
         ParseMode $parseMode = ParseMode::Plain,
         array $buttons = [],
     ): SendResult {
+        $tooLong = Button::overLimit($buttons, self::MAX_BUTTON_DATA_BYTES);
+        if ($tooLong !== null) {
+            return $tooLong;
+        }
         // While streaming, a long text is truncated, not split: a continuation message would become a new edit
         // target and multiply on every update.
         $text = $this->splitter->truncate($text);
