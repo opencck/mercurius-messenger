@@ -13,6 +13,7 @@ use Mercurius\Messenger\Button;
 use Mercurius\Messenger\Capabilities;
 use Mercurius\Messenger\Channel;
 use Mercurius\Messenger\ContactChannel;
+use Mercurius\Messenger\Formatting;
 use Mercurius\Messenger\LocationChannel;
 use Mercurius\Messenger\PollChannel;
 use Mercurius\Messenger\IncomingCallback;
@@ -236,7 +237,7 @@ final class WebsocketChannel implements Channel, PollChannel, ContactChannel, Lo
 
     public function capabilities(): Capabilities
     {
-        return new Capabilities(true, self::TEXT_MAX, true);
+        return new Capabilities(true, self::TEXT_MAX, true, formatting: Formatting::Markdown, maxButtonDataBytes: 64);
     }
 
     /** @param array<array-key, mixed> $file */

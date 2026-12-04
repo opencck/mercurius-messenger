@@ -166,4 +166,15 @@ final class RoutingChannel implements Channel, ForumChannel, PollChannel, Contac
     {
         return $this->default->capabilities();
     }
+
+    /**
+     * What the channel of this chat can do: a WebSocket chat gets the limits of the WebSocket channel, not of the
+     * default one.
+     *
+     * spec: brief/channels.md#возможности-канала
+     */
+    public function capabilitiesOf(string $chatId): Capabilities
+    {
+        return $this->of($chatId)->capabilities();
+    }
 }

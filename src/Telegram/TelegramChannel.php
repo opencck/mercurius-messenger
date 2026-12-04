@@ -12,6 +12,7 @@ use Mercurius\Messenger\Capabilities;
 use Mercurius\Messenger\Channel;
 use Mercurius\Messenger\ContactChannel;
 use Mercurius\Messenger\ForumChannel;
+use Mercurius\Messenger\Formatting;
 use Mercurius\Messenger\LocationChannel;
 use Mercurius\Messenger\PollChannel;
 use Mercurius\Messenger\RightsChannel;
@@ -84,7 +85,16 @@ final class TelegramChannel implements Channel, ForumChannel, PollChannel, Conta
 
     public function capabilities(): Capabilities
     {
-        return new Capabilities(canEdit: true, maxMessageLength: self::MAX_MESSAGE_LENGTH, supportsButtons: true);
+        return new Capabilities(
+            canEdit: true,
+            maxMessageLength: self::MAX_MESSAGE_LENGTH,
+            supportsButtons: true,
+            formatting: Formatting::TelegramHtml,
+            minSendInterval: $this->minSendInterval,
+            topics: true,
+            uploadLimitBytes: $this->uploadLimit(),
+            downloadLimitBytes: 20_000_000,
+        );
     }
 
     public function send(OutgoingMessage $message): SendResult
