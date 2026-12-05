@@ -181,10 +181,16 @@ final class RoutingChannel implements
         return $channel instanceof StreamingChannel && $channel->appendStream($chatId, $streamId, $delta);
     }
 
-    public function stopStream(string $chatId, string $streamId, ?string $finalText = null): bool
+    public function streamStep(string $chatId, string $streamId, string $stepId, string $title, StepState $state): bool
     {
         $channel = $this->of($chatId);
-        return $channel instanceof StreamingChannel && $channel->stopStream($chatId, $streamId, $finalText);
+        return $channel instanceof StreamingChannel && $channel->streamStep($chatId, $streamId, $stepId, $title, $state);
+    }
+
+    public function stopStream(string $chatId, string $streamId, ?string $finalText = null, ?string $feedback = null): bool
+    {
+        $channel = $this->of($chatId);
+        return $channel instanceof StreamingChannel && $channel->stopStream($chatId, $streamId, $finalText, $feedback);
     }
 
     public function react(string $chatId, string $messageId, string $emoji): bool

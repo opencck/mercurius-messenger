@@ -42,6 +42,7 @@ final class RoutingChannelTest extends TestCase
         self::assertNull($routing->startStream('ws:p1', null, 'Начало'));
         self::assertFalse($routing->appendStream('ws:p1', 's1', 'ещё'));
         self::assertFalse($routing->stopStream('ws:p1', 's1'));
+        self::assertFalse($routing->streamStep('ws:p1', 's1', 'c1', 'Ищу', \Mercurius\Messenger\StepState::Running));
         self::assertFalse($routing->sendEphemeral('ws:p1', 'u1', 'Только вам')->success);
         self::assertFalse($routing->setStatus('ws:p1', null, SessionStatus::Working));
     }
@@ -63,5 +64,16 @@ final class RoutingChannelTest extends TestCase
         $routing = new RoutingChannel($reacting, ['ws:' => new WebsocketChannel()]);
 
         self::assertTrue($routing->react('-100', '7', '👍'));
+    }
+
+    public function testStepsAndFeedbackOfAStreamReachTheChannelThatHasThem(): void
+    {
+        $streaming = $this->createMock(\Mercurius\Messenger\StreamingChannel::class);
+        $streaming->expects(self::once())->method('streamStep')->with('slack:C1', 's1', 'c1', 'Ищу', \Mercurius\Messenger\StepState::Done)->willReturn(true);
+        $streaming->expects(self::once())->method('stopStream')->with('slack:C1', 's1', 'Ответ', 'fb:7')->willReturn(true);
+        $routing = new RoutingChannel($this->channelWith(4096), ['slack:' => $streaming]);
+
+        self::assertTrue($routing->streamStep('slack:C1', 's1', 'c1', 'Ищу', \Mercurius\Messenger\StepState::Done));
+        self::assertTrue($routing->stopStream('slack:C1', 's1', 'Ответ', 'fb:7'));
     }
 }

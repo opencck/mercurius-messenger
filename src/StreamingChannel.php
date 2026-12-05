@@ -21,6 +21,17 @@ interface StreamingChannel extends Channel
     /** Appends text to the stream. False when it failed: the caller ends the stream and sends the rest anew. */
     public function appendStream(string $chatId, string $streamId, string $delta): bool;
 
-    /** Ends the stream, with its final text when given. Best effort. */
-    public function stopStream(string $chatId, string $streamId, ?string $finalText = null): bool;
+    /**
+     * Shows a step of the run in the stream (a tool call), by its id: a step shown again changes its state. False when
+     * the channel could not: the caller goes on without steps.
+     */
+    public function streamStep(string $chatId, string $streamId, string $stepId, string $title, StepState $state): bool;
+
+    /**
+     * Ends the stream, with its final text when given. Best effort.
+     *
+     * @param string|null $feedback the data of the buttons of feedback under the answer (`<feedback>:up`, `<feedback>:down`);
+     *                              null — none
+     */
+    public function stopStream(string $chatId, string $streamId, ?string $finalText = null, ?string $feedback = null): bool;
 }
