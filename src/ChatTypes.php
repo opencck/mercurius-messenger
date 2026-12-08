@@ -11,8 +11,8 @@ namespace Mercurius\Messenger;
  *
  * spec: brief/channels.md#место-и-вид-чата — the kind of a chat comes from the adapter
  */
-interface ChatKinds extends Channel
+interface ChatTypes extends Messenger
 {
     /** The kind of the chat, or null when the channel cannot tell. */
-    public function kindOf(string $chatId): ?ChatKind;
+    public function kindOf(string $chatId): ?ChatType;
 }

@@ -18,7 +18,7 @@ use DateTimeImmutable;
 final readonly class IncomingMessage
 {
     /**
-     * @param string $channel name of the channel that received the message (`Channel::name()`)
+     * @param string $channel name of the channel that received the message (`Messenger::name()`)
      * @param string $text message text or media caption; empty for media without a caption and service messages
      * @param string $updateId platform delivery id used for deduplication (Telegram `update_id`)
      * @param string|null $threadId topic/thread inside the chat, if any
@@ -48,7 +48,7 @@ final readonly class IncomingMessage
         public array $repliedAttachments = [],
         /** the sender is another bot (only in groups, and only when the parser allows bots) */
         public bool $fromBot = false,
-        ?ChatKind $chatKind = null,
+        ?ChatType $chatKind = null,
         /** the name of the group or channel; null in a private chat */
         public ?string $chatTitle = null,
         /** the group has topics (Telegram forum) */
@@ -75,11 +75,11 @@ final readonly class IncomingMessage
          */
         public ?string $threadStarterId = null,
     ) {
-        $this->chatKind = $chatKind ?? ($isPrivateChat ? ChatKind::Private : ChatKind::Group);
+        $this->chatKind = $chatKind ?? ($isPrivateChat ? ChatType::Private : ChatType::Group);
     }
 
     /** private chat, group or channel; when not given — by `isPrivateChat` */
-    public ChatKind $chatKind;
+    public ChatType $chatKind;
 
     /**
      * Key for deduplication across channels: `<channel>:<updateId>`.

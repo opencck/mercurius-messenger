@@ -10,9 +10,9 @@ namespace Mercurius\Messenger;
  *
  * spec: brief/channels.md#место-и-вид-чата
  */
-enum ChatKind: string
+enum ChatType: string
 {
     case Private = 'private';
     case Group = 'group';
-    case Channel = 'channel';
+    case Messenger = 'channel';
 }

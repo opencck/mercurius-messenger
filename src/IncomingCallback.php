@@ -6,7 +6,7 @@ namespace Mercurius\Messenger;
 
 /**
  * A press on an inline button. Every field comes from the outside world: check who pressed before acting,
- * and always answer it (`Channel::answerCallback`), or the client keeps showing a spinner.
+ * and always answer it (`Messenger::answerCallback`), or the client keeps showing a spinner.
  */
 final readonly class IncomingCallback
 {

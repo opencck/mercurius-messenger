@@ -4,16 +4,16 @@ declare(strict_types=1);
 
 namespace Mercurius\Messenger\Test\Unit\Websocket;
 
-use Mercurius\Messenger\Channel;
+use Mercurius\Messenger\Messenger;
 use Mercurius\Messenger\Test\Support\RecordingConnection;
-use Mercurius\Messenger\Testing\ChannelContract;
-use Mercurius\Messenger\Websocket\WebsocketChannel;
+use Mercurius\Messenger\Testing\MessengerContract;
+use Mercurius\Messenger\Websocket\WebsocketMessenger;
 
-final class WebsocketContractTest extends ChannelContract
+final class WebsocketContractTest extends MessengerContract
 {
-    protected function channel(): Channel
+    protected function channel(): Messenger
     {
-        $channel = new WebsocketChannel();
+        $channel = new WebsocketMessenger();
         $channel->attach($this->chatId(), new RecordingConnection());
         return $channel;
     }

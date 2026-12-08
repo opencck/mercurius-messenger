@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Mercurius\Messenger;
 
 /**
- * Outcome of `Channel::send()` or `Channel::edit()`.
+ * Outcome of `Messenger::send()` or `Messenger::edit()`.
  *
  * API errors are returned as a failed result, not thrown. A failed result may still carry ids of the parts that
  * were delivered before the failure (partial delivery of a split text).

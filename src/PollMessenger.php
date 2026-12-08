@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Mercurius\Messenger;
 
 /** A channel that sends polls. Optional: a caller checks `instanceof`. */
-interface PollChannel extends Channel
+interface PollMessenger extends Messenger
 {
     /**
      * @param list<string> $options two to ten answers

@@ -9,7 +9,7 @@ namespace Mercurius\Messenger;
  *
  * spec: brief/channels.md#возможности-канала
  */
-interface ChatCapabilities extends Channel
+interface ChatCapabilities extends Messenger
 {
     public function capabilitiesOf(string $chatId): Capabilities;
 }

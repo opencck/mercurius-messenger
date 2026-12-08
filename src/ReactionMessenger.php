@@ -12,7 +12,7 @@ namespace Mercurius\Messenger;
  * ref: references/hermes-agent/gateway/platforms/base.py@e96221fa:L3379-L3384 (on_processing_start,
  *      on_processing_complete) — a reaction as the sign of processing, opt-in, best effort
  */
-interface ReactionChannel extends Channel
+interface ReactionMessenger extends Messenger
 {
     /** Puts the reaction on the message. Best effort: false when it failed. */
     public function react(string $chatId, string $messageId, string $emoji): bool;

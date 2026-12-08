@@ -10,7 +10,7 @@ namespace Mercurius\Messenger;
  *
  * spec: brief/channels.md#возможности-канала
  */
-interface EphemeralChannel extends Channel
+interface EphemeralMessenger extends Messenger
 {
     /** Shows the text to the user in the chat; a failed result when the channel could not. */
     public function sendEphemeral(string $chatId, string $userId, string $text, ?string $threadId = null): SendResult;

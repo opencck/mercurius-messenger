@@ -8,12 +8,12 @@ use Mercurius\Messenger\Button;
 use Mercurius\Messenger\IncomingCallback;
 use Mercurius\Messenger\IncomingMessage;
 use Mercurius\Messenger\OutgoingMessage;
-use Mercurius\Messenger\RoutingChannel;
+use Mercurius\Messenger\RoutingMessenger;
 use Mercurius\Messenger\Test\Support\RecordingConnection;
-use Mercurius\Messenger\Websocket\WebsocketChannel;
+use Mercurius\Messenger\Websocket\WebsocketMessenger;
 use PHPUnit\Framework\TestCase;
 
-final class WebsocketChannelTest extends TestCase
+final class WebsocketMessengerTest extends TestCase
 {
     private static function connection(): RecordingConnection
     {
@@ -22,7 +22,7 @@ final class WebsocketChannelTest extends TestCase
 
     public function testAMessageWithButtonsGoesToTheClientOfTheChat(): void
     {
-        $channel = new WebsocketChannel();
+        $channel = new WebsocketMessenger();
         $client = self::connection();
         $channel->attach('ws:p1', $client);
 
@@ -40,20 +40,20 @@ final class WebsocketChannelTest extends TestCase
 
     public function testFileLimitsAreThoseOfTheSocket(): void
     {
-        $capabilities = (new WebsocketChannel())->capabilities();
+        $capabilities = (new WebsocketMessenger())->capabilities();
 
-        self::assertSame(WebsocketChannel::UPLOAD_MAX, $capabilities->uploadLimitBytes);
+        self::assertSame(WebsocketMessenger::UPLOAD_MAX, $capabilities->uploadLimitBytes);
         self::assertSame(64_000_000, $capabilities->downloadLimitBytes);
     }
 
     public function testEveryChatIsPrivate(): void
     {
-        self::assertSame(\Mercurius\Messenger\ChatKind::Private, (new WebsocketChannel())->kindOf('ws:p1'));
+        self::assertSame(\Mercurius\Messenger\ChatType::Private, (new WebsocketMessenger())->kindOf('ws:p1'));
     }
 
     public function testAButtonOverTheLimitIsRefusedWithoutAFrame(): void
     {
-        $channel = new WebsocketChannel();
+        $channel = new WebsocketMessenger();
         $client = self::connection();
         $channel->attach('ws:p1', $client);
         $rows = [[new Button('x', \str_repeat('a', 65))]];
@@ -65,7 +65,7 @@ final class WebsocketChannelTest extends TestCase
 
     public function testMessagesWhileNobodyIsConnectedWaitForTheClient(): void
     {
-        $channel = new WebsocketChannel(outboxMax: 2);
+        $channel = new WebsocketMessenger(outboxMax: 2);
         $channel->send(new OutgoingMessage('ws:p1', 'один'));
         $channel->send(new OutgoingMessage('ws:p1', 'два'));
         $channel->send(new OutgoingMessage('ws:p1', 'три'));
@@ -80,7 +80,7 @@ final class WebsocketChannelTest extends TestCase
 
     public function testAClosedConnectionIsForgotten(): void
     {
-        $channel = new WebsocketChannel();
+        $channel = new WebsocketMessenger();
         $client = self::connection();
         $key = $channel->attach('ws:p1', $client);
         $channel->detach('ws:p1', $key);
@@ -91,7 +91,7 @@ final class WebsocketChannelTest extends TestCase
 
     public function testIncomingFramesBecomeMessagesAndPresses(): void
     {
-        $channel = new WebsocketChannel();
+        $channel = new WebsocketMessenger();
         $client = self::connection();
         $channel->attach('ws:p1', $client);
 
@@ -118,7 +118,7 @@ final class WebsocketChannelTest extends TestCase
 
     public function testBadFramesAreRefused(): void
     {
-        $channel = new WebsocketChannel();
+        $channel = new WebsocketMessenger();
         $refused = 0;
         foreach (['not json', '{"type":"message"}', '{"type":"message","text":5}', '{"type":"spam"}', '{"type":"message","text":"x","files":[{"name":"a","content_base64":"%%%"}]}'] as $frame) {
             try {
@@ -133,7 +133,7 @@ final class WebsocketChannelTest extends TestCase
 
     public function testFilesArePassedWhole(): void
     {
-        $channel = new WebsocketChannel();
+        $channel = new WebsocketMessenger();
         $client = self::connection();
         $channel->attach('ws:p1', $client);
 
@@ -147,13 +147,13 @@ final class WebsocketChannelTest extends TestCase
 
     public function testTheRouterSendsByThePrefixOfTheChat(): void
     {
-        $ws = new WebsocketChannel();
+        $ws = new WebsocketMessenger();
         $client = self::connection();
         $ws->attach('ws:p1', $client);
-        $other = new WebsocketChannel();
+        $other = new WebsocketMessenger();
         $otherClient = self::connection();
         $other->attach('100', $otherClient);
-        $router = new RoutingChannel($other, [WebsocketChannel::PREFIX => $ws]);
+        $router = new RoutingMessenger($other, [WebsocketMessenger::PREFIX => $ws]);
 
         $router->send(new OutgoingMessage('ws:p1', 'в сокет'));
         $router->send(new OutgoingMessage('100', 'в телеграм'));
@@ -169,10 +169,10 @@ final class WebsocketChannelTest extends TestCase
 
     public function testAChatWhoseChannelHasNoTopicsGetsAFailure(): void
     {
-        $ws = new WebsocketChannel();
+        $ws = new WebsocketMessenger();
         $client = self::connection();
         $ws->attach('ws:p1', $client);
-        $router = new RoutingChannel(new WebsocketChannel(), [WebsocketChannel::PREFIX => $ws]);
+        $router = new RoutingMessenger(new WebsocketMessenger(), [WebsocketMessenger::PREFIX => $ws]);
 
         self::assertNull($router->createTopic('ws:p1', 'Сайт'));
         self::assertFalse($router->closeTopic('ws:p1', '5'));

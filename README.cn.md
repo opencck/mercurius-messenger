@@ -27,7 +27,7 @@ composer require opencck/mercurius-messenger:dev-master
 
 ### 适配器
 
-每个即时通讯平台是一个独立的包：它实现 `Channel`（以及它支持的可选接口），并把自己的更新转换为 `IncomingMessage`。每个适配器都在其平台的模拟服务器上运行 `Testing\ChannelContract`——通道的通用契约测试。
+每个即时通讯平台是一个独立的包：它实现 `Messenger`（以及它支持的可选接口），并把自己的更新转换为 `IncomingMessage`。每个适配器都在其平台的模拟服务器上运行 `Testing\MessengerContract`——通道的通用契约测试。
 
 ### 流式回复
 
@@ -40,11 +40,11 @@ foreach ($deltas as $textSoFar) {
 
 ### WebSocket 通道
 
-`Websocket\WebsocketChannel` 是第二个通道：基于 WebSocket 的 JSON 帧，每个客户端一个私聊（`ws:<name>`）。该包不依赖任何 WebSocket 库：应用负责验证客户端身份，把它的连接包装成 `Websocket\Connection`，将其挂接到该聊天，并把收到的帧交给 `receive()`。该聊天没有任何客户端连接期间发送的内容，会在有界的发件箱中等待。
+`Websocket\WebsocketMessenger` 是第二个通道：基于 WebSocket 的 JSON 帧，每个客户端一个私聊（`ws:<name>`）。该包不依赖任何 WebSocket 库：应用负责验证客户端身份，把它的连接包装成 `Websocket\Connection`，将其挂接到该聊天，并把收到的帧交给 `receive()`。该聊天没有任何客户端连接期间发送的内容，会在有界的发件箱中等待。
 
 ```php
-$ws = new WebsocketChannel();
-$channel = new RoutingChannel($telegram, [WebsocketChannel::PREFIX => $ws]); // ws:… chats go to the socket
+$ws = new WebsocketMessenger();
+$channel = new RoutingMessenger($telegram, [WebsocketMessenger::PREFIX => $ws]); // ws:… chats go to the socket
 
 $key = $ws->attach('ws:p1', $connection);
 $incoming = $ws->receive('ws:p1', 'p1', 'Owner', $frame); // IncomingMessage or IncomingCallback
@@ -58,17 +58,17 @@ $ws->detach('ws:p1', $key);
 
 | 类型 | 用途 |
 |------|---------|
-| `Channel` | `name()`、`send(OutgoingMessage): SendResult`、`edit(chatId, messageId, text, ParseMode = Plain, buttons = []): SendResult`（消息恰好得到这些按钮）、`answerCallback(callbackId, text, alert)`、`sendFile(chatId, fileName, content, caption, threadId): SendResult`、`sendMedia(chatId, MediaKind, fileName, content, caption, threadId)`（document、photo、audio、video、voice、animation）、`download(fileId, maxBytes): ?string`（收到的文件；过大或未下载时为 null）、`delete(chatId, messageId)`、`leave(chatId)`；`typing(chatId)`、`capabilities(): Capabilities`（`canEdit`、`maxMessageLength`、`supportsButtons`） |
-| `ForumChannel`（可选） | 论坛话题：`createTopic(chatId, name): ?string`（线程 id）、`editTopic`、`closeTopic`、`reopenTopic`、`deleteTopic`——尽力而为，失败时返回 false 或 null |
-| `RightsChannel`（可选） | `rights(chatId): ?BotRights`——机器人在群组中的状态、是否能看到所有消息（隐私模式关闭或为管理员）、能否管理和删除话题；失败时返回 null |
-| `PollChannel`、`ContactChannel`、`LocationChannel`（可选） | `sendPoll(chatId, question, options, anonymous, multiple, threadId)`、`sendContact(chatId, phone, firstName, lastName, threadId)`、`sendLocation(chatId, latitude, longitude, threadId)`；用 `instanceof` 检查。`RoutingChannel` 提供所有这些接口，并对没有它们的通道的聊天返回失败 |
+| `Messenger` | `name()`、`send(OutgoingMessage): SendResult`、`edit(chatId, messageId, text, ParseMode = Plain, buttons = []): SendResult`（消息恰好得到这些按钮）、`answerCallback(callbackId, text, alert)`、`sendFile(chatId, fileName, content, caption, threadId): SendResult`、`sendMedia(chatId, MediaKind, fileName, content, caption, threadId)`（document、photo、audio、video、voice、animation）、`download(fileId, maxBytes): ?string`（收到的文件；过大或未下载时为 null）、`delete(chatId, messageId)`、`leave(chatId)`；`typing(chatId)`、`capabilities(): Capabilities`（`canEdit`、`maxMessageLength`、`supportsButtons`） |
+| `ForumMessenger`（可选） | 论坛话题：`createTopic(chatId, name): ?string`（线程 id）、`editTopic`、`closeTopic`、`reopenTopic`、`deleteTopic`——尽力而为，失败时返回 false 或 null |
+| `RightsMessenger`（可选） | `rights(chatId): ?BotRights`——机器人在群组中的状态、是否能看到所有消息（隐私模式关闭或为管理员）、能否管理和删除话题；失败时返回 null |
+| `PollMessenger`、`ContactMessenger`、`LocationMessenger`（可选） | `sendPoll(chatId, question, options, anonymous, multiple, threadId)`、`sendContact(chatId, phone, firstName, lastName, threadId)`、`sendLocation(chatId, latitude, longitude, threadId)`；用 `instanceof` 检查。`RoutingMessenger` 提供所有这些接口，并对没有它们的通道的聊天返回失败 |
 | `Capabilities`、`Formatting` | 通道能做什么：编辑、消息长度、按钮及其上限、删除、标记方言（`telegram-html`、`slack-mrkdwn`、`markdown`、`plain`）、发送间隔、带文本的“正在输入”、线程、话题、文件上限；除前三个字段外均有默认值 |
-| `StreamingChannel`、`ReactionChannel`、`EphemeralChannel`、`SessionStatusChannel`（可选） | 原生流式回复（`startStream`、`appendStream`、运行步骤 `streamStep`、带反馈按钮的 `stopStream`）、对消息的表情回应、仅一人可见的消息、智能体在会话中的状态（`SessionStatus`）；`RoutingChannel` 全部提供 |
-| `ChatKind`、`RepliedMessage`、`ChatMove` | `IncomingMessage` 的规范化部分：私聊、群组或频道；被回复的消息（作者、文本）；获得新 id 的聊天 |
-| `RoutingChannel` | 多个通道之上的一个 `Channel`：id 以前缀（`ws:`）开头的聊天交给对应通道，其余交给默认通道；`capabilitiesOf(chatId)` 给出该聊天所属通道的能力 |
-| `Testing\ChannelContract` | 每个通道都要通过的抽象 PHPUnit 测试；子类实现 `channel()` 和 `chatId()` |
+| `AnswerStreamMessenger`、`ReactionMessenger`、`EphemeralMessenger`、`SessionStatusMessenger`（可选） | 原生流式回复（`startStream`、`appendStream`、运行步骤 `streamStep`、带反馈按钮的 `stopStream`）、对消息的表情回应、仅一人可见的消息、智能体在会话中的状态（`SessionStatus`）；`RoutingMessenger` 全部提供 |
+| `ChatType`、`RepliedMessage`、`ChatMove` | `IncomingMessage` 的规范化部分：私聊、群组或频道；被回复的消息（作者、文本）；获得新 id 的聊天 |
+| `RoutingMessenger` | 多个通道之上的一个 `Messenger`：id 以前缀（`ws:`）开头的聊天交给对应通道，其余交给默认通道；`capabilitiesOf(chatId)` 给出该聊天所属通道的能力 |
+| `Testing\MessengerContract` | 每个通道都要通过的抽象 PHPUnit 测试；子类实现 `channel()` 和 `chatId()` |
 | `IncomingMessage` | 不可变的规范化消息：channel、chatId、userId、userName、displayName、text、messageId、replyToMessageId、isPrivateChat、receivedAt、updateId（`dedupeKey()`）、threadId、isEdited、raw、attachments（`Attachment`）、repliedAttachments（所回复消息的文件）、chatKind、chatTitle、isForum、threadIsConversation、topicName、topicOpened、forwarded、quote、replied、moved、contentSummary（无文本消息原本是什么） |
-| `Attachment`、`AttachmentKind` | 随消息而来的文件：kind（`voice`、`audio`、`video_note`、`photo`、`video`、`animation`、`document`）、供 `Channel::download` 使用的 fileId、fileName、mimeType、size、duration、width、height、forwarded；照片取其最大尺寸，贴纸被跳过 |
+| `Attachment`、`AttachmentKind` | 随消息而来的文件：kind（`voice`、`audio`、`video_note`、`photo`、`video`、`animation`、`document`）、供 `Messenger::download` 使用的 fileId、fileName、mimeType、size、duration、width、height、forwarded；照片取其最大尺寸，贴纸被跳过 |
 | `OutgoingMessage` | chatId、text、replyToMessageId、`ParseMode`（`plain`、`markdown`、`html`、`markdown_v2`）、threadId、disableLinkPreview、buttons（`Button` 的行） |
 | `Button` | 内联按钮：文本和最多 2000 字节的回调数据；通道的上限为 `Capabilities::$maxButtonDataBytes`（Telegram：64），超过时 `send` 和 `edit` 不调用平台，直接返回失败的 `SendResult` |
 | `IncomingCallback`、`CallbackHandler` | 一次按钮点击及其处理器；点击绕过聊天队列（`ChatDispatcher::dispatchCallback`） |

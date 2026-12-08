@@ -10,29 +10,29 @@ namespace Mercurius\Messenger;
  * and gets a second channel without changes in its code. It offers every optional interface: a chat whose channel
  * lacks one gets the failure that interface promises (null, false or a failed result).
  */
-final class RoutingChannel implements
-    Channel,
-    ForumChannel,
-    PollChannel,
-    ContactChannel,
-    LocationChannel,
-    RightsChannel,
+final class RoutingMessenger implements
+    Messenger,
+    ForumMessenger,
+    PollMessenger,
+    ContactMessenger,
+    LocationMessenger,
+    RightsMessenger,
     FileUploads,
-    StreamingChannel,
-    ReactionChannel,
-    EphemeralChannel,
-    SessionStatusChannel,
-    ChatKinds,
+    AnswerStreamMessenger,
+    ReactionMessenger,
+    EphemeralMessenger,
+    SessionStatusMessenger,
+    ChatTypes,
     ChatCapabilities
 {
-    /** @param array<string, Channel> $byPrefix id prefix => channel */
+    /** @param array<string, Messenger> $byPrefix id prefix => channel */
     public function __construct(
-        private readonly Channel $default,
+        private readonly Messenger $default,
         private readonly array $byPrefix,
     ) {
     }
 
-    private function of(string $id): Channel
+    private function of(string $id): Messenger
     {
         foreach ($this->byPrefix as $prefix => $channel) {
             if ($prefix !== '' && str_starts_with($id, $prefix)) {
@@ -75,37 +75,37 @@ final class RoutingChannel implements
     public function createTopic(string $chatId, string $name): ?string
     {
         $channel = $this->of($chatId);
-        return $channel instanceof ForumChannel ? $channel->createTopic($chatId, $name) : null;
+        return $channel instanceof ForumMessenger ? $channel->createTopic($chatId, $name) : null;
     }
 
     public function editTopic(string $chatId, string $threadId, string $name): bool
     {
         $channel = $this->of($chatId);
-        return $channel instanceof ForumChannel && $channel->editTopic($chatId, $threadId, $name);
+        return $channel instanceof ForumMessenger && $channel->editTopic($chatId, $threadId, $name);
     }
 
     public function closeTopic(string $chatId, string $threadId): bool
     {
         $channel = $this->of($chatId);
-        return $channel instanceof ForumChannel && $channel->closeTopic($chatId, $threadId);
+        return $channel instanceof ForumMessenger && $channel->closeTopic($chatId, $threadId);
     }
 
     public function reopenTopic(string $chatId, string $threadId): bool
     {
         $channel = $this->of($chatId);
-        return $channel instanceof ForumChannel && $channel->reopenTopic($chatId, $threadId);
+        return $channel instanceof ForumMessenger && $channel->reopenTopic($chatId, $threadId);
     }
 
     public function deleteTopic(string $chatId, string $threadId): bool
     {
         $channel = $this->of($chatId);
-        return $channel instanceof ForumChannel && $channel->deleteTopic($chatId, $threadId);
+        return $channel instanceof ForumMessenger && $channel->deleteTopic($chatId, $threadId);
     }
 
     public function rights(string $chatId): ?BotRights
     {
         $channel = $this->of($chatId);
-        return $channel instanceof RightsChannel ? $channel->rights($chatId) : null;
+        return $channel instanceof RightsMessenger ? $channel->rights($chatId) : null;
     }
 
     public function sendFile(string $chatId, string $fileName, string $content, ?string $caption = null, ?string $threadId = null): SendResult
@@ -144,7 +144,7 @@ final class RoutingChannel implements
     public function sendLocation(string $chatId, float $latitude, float $longitude, ?string $threadId = null): SendResult
     {
         $channel = $this->of($chatId);
-        return $channel instanceof LocationChannel ? $channel->sendLocation($chatId, $latitude, $longitude, $threadId) : self::unsupported();
+        return $channel instanceof LocationMessenger ? $channel->sendLocation($chatId, $latitude, $longitude, $threadId) : self::unsupported();
     }
 
     public function download(string $fileId, int $maxBytes): ?string
@@ -155,13 +155,13 @@ final class RoutingChannel implements
     public function sendContact(string $chatId, string $phone, string $firstName, ?string $lastName = null, ?string $threadId = null): SendResult
     {
         $channel = $this->of($chatId);
-        return $channel instanceof ContactChannel ? $channel->sendContact($chatId, $phone, $firstName, $lastName, $threadId) : self::unsupported();
+        return $channel instanceof ContactMessenger ? $channel->sendContact($chatId, $phone, $firstName, $lastName, $threadId) : self::unsupported();
     }
 
     public function sendPoll(string $chatId, string $question, array $options, bool $anonymous = true, bool $multiple = false, ?string $threadId = null): SendResult
     {
         $channel = $this->of($chatId);
-        return $channel instanceof PollChannel ? $channel->sendPoll($chatId, $question, $options, $anonymous, $multiple, $threadId) : self::unsupported();
+        return $channel instanceof PollMessenger ? $channel->sendPoll($chatId, $question, $options, $anonymous, $multiple, $threadId) : self::unsupported();
     }
 
     public function typing(string $chatId): void
@@ -172,49 +172,49 @@ final class RoutingChannel implements
     public function startStream(string $chatId, ?string $threadId, string $text): ?string
     {
         $channel = $this->of($chatId);
-        return $channel instanceof StreamingChannel ? $channel->startStream($chatId, $threadId, $text) : null;
+        return $channel instanceof AnswerStreamMessenger ? $channel->startStream($chatId, $threadId, $text) : null;
     }
 
     public function appendStream(string $chatId, string $streamId, string $delta): bool
     {
         $channel = $this->of($chatId);
-        return $channel instanceof StreamingChannel && $channel->appendStream($chatId, $streamId, $delta);
+        return $channel instanceof AnswerStreamMessenger && $channel->appendStream($chatId, $streamId, $delta);
     }
 
     public function streamStep(string $chatId, string $streamId, string $stepId, string $title, StepState $state): bool
     {
         $channel = $this->of($chatId);
-        return $channel instanceof StreamingChannel && $channel->streamStep($chatId, $streamId, $stepId, $title, $state);
+        return $channel instanceof AnswerStreamMessenger && $channel->streamStep($chatId, $streamId, $stepId, $title, $state);
     }
 
     public function stopStream(string $chatId, string $streamId, ?string $finalText = null, ?string $feedback = null): bool
     {
         $channel = $this->of($chatId);
-        return $channel instanceof StreamingChannel && $channel->stopStream($chatId, $streamId, $finalText, $feedback);
+        return $channel instanceof AnswerStreamMessenger && $channel->stopStream($chatId, $streamId, $finalText, $feedback);
     }
 
     public function react(string $chatId, string $messageId, string $emoji): bool
     {
         $channel = $this->of($chatId);
-        return $channel instanceof ReactionChannel && $channel->react($chatId, $messageId, $emoji);
+        return $channel instanceof ReactionMessenger && $channel->react($chatId, $messageId, $emoji);
     }
 
     public function unreact(string $chatId, string $messageId, string $emoji): bool
     {
         $channel = $this->of($chatId);
-        return $channel instanceof ReactionChannel && $channel->unreact($chatId, $messageId, $emoji);
+        return $channel instanceof ReactionMessenger && $channel->unreact($chatId, $messageId, $emoji);
     }
 
     public function sendEphemeral(string $chatId, string $userId, string $text, ?string $threadId = null): SendResult
     {
         $channel = $this->of($chatId);
-        return $channel instanceof EphemeralChannel ? $channel->sendEphemeral($chatId, $userId, $text, $threadId) : self::unsupported();
+        return $channel instanceof EphemeralMessenger ? $channel->sendEphemeral($chatId, $userId, $text, $threadId) : self::unsupported();
     }
 
     public function setStatus(string $chatId, ?string $threadId, SessionStatus $status): bool
     {
         $channel = $this->of($chatId);
-        return $channel instanceof SessionStatusChannel && $channel->setStatus($chatId, $threadId, $status);
+        return $channel instanceof SessionStatusMessenger && $channel->setStatus($chatId, $threadId, $status);
     }
 
     private static function unsupported(): SendResult
@@ -239,9 +239,9 @@ final class RoutingChannel implements
         return $this->of($chatId)->capabilities();
     }
 
-    public function kindOf(string $chatId): ?ChatKind
+    public function kindOf(string $chatId): ?ChatType
     {
         $channel = $this->of($chatId);
-        return $channel instanceof ChatKinds ? $channel->kindOf($chatId) : null;
+        return $channel instanceof ChatTypes ? $channel->kindOf($chatId) : null;
     }
 }

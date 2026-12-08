@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Mercurius\Messenger\Testing;
 
 use Mercurius\Messenger\Button;
-use Mercurius\Messenger\Channel;
+use Mercurius\Messenger\Messenger;
 use Mercurius\Messenger\OutgoingMessage;
 use PHPUnit\Framework\TestCase;
 
@@ -15,9 +15,9 @@ use PHPUnit\Framework\TestCase;
  *
  * spec: brief/channels.md#как-добавить-мессенджер — a new messenger passes the contract test of the channel
  */
-abstract class ChannelContract extends TestCase
+abstract class MessengerContract extends TestCase
 {
-    abstract protected function channel(): Channel;
+    abstract protected function channel(): Messenger;
 
     /** a chat the channel can send to */
     abstract protected function chatId(): string;

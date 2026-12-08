@@ -6,13 +6,13 @@ namespace Mercurius\Messenger;
 
 /**
  * A messaging channel: Telegram, a WebSocket/REST API, Slack and so on. What only some channels do — forum topics,
- * polls, contacts, a point on a map — is in optional interfaces (`ForumChannel`, `PollChannel`, `ContactChannel`,
- * `LocationChannel`); what every channel does in its own way is in `capabilities()`.
+ * polls, contacts, a point on a map — is in optional interfaces (`ForumMessenger`, `PollMessenger`, `ContactMessenger`,
+ * `LocationMessenger`); what every channel does in its own way is in `capabilities()`.
  *
  * Methods do not throw on platform errors: they return a failed `SendResult`. Cancellation and programming errors
  * still propagate.
  */
-interface Channel
+interface Messenger
 {
     /**
      * Stable channel name, e.g. `telegram`. Equals `IncomingMessage::$channel` of the messages it receives.

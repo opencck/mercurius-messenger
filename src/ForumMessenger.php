@@ -8,7 +8,7 @@ namespace Mercurius\Messenger;
  * A channel with forum topics (Telegram supergroups with topics). Optional: a caller checks `instanceof` and gets a
  * failure (null or false) from a chat of a channel without topics.
  */
-interface ForumChannel extends Channel
+interface ForumMessenger extends Messenger
 {
     /**
      * Creates a forum topic; its thread id, or null when the chat is not a forum or the bot may not manage topics.

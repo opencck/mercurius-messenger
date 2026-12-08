@@ -11,11 +11,11 @@ use Mercurius\Messenger\Attachment;
 use Mercurius\Messenger\AttachmentKind;
 use Mercurius\Messenger\Button;
 use Mercurius\Messenger\Capabilities;
-use Mercurius\Messenger\Channel;
-use Mercurius\Messenger\ContactChannel;
+use Mercurius\Messenger\Messenger;
+use Mercurius\Messenger\ContactMessenger;
 use Mercurius\Messenger\Formatting;
-use Mercurius\Messenger\LocationChannel;
-use Mercurius\Messenger\PollChannel;
+use Mercurius\Messenger\LocationMessenger;
+use Mercurius\Messenger\PollMessenger;
 use Mercurius\Messenger\IncomingCallback;
 use Mercurius\Messenger\IncomingMessage;
 use Mercurius\Messenger\MediaKind;
@@ -31,7 +31,7 @@ use Mercurius\Messenger\SendResult;
  * `file`, `location`, `contact`, `poll`, `typing`, `ack` (the id of the client's message).
  * From the client: `message` (text, reply_to, files: [{name, mime, content_base64}]) and `callback` (data, message_id).
  */
-final class WebsocketChannel implements Channel, PollChannel, ContactChannel, LocationChannel, \Mercurius\Messenger\ChatKinds
+final class WebsocketMessenger implements Messenger, PollMessenger, ContactMessenger, LocationMessenger, \Mercurius\Messenger\ChatTypes
 {
     public const NAME = 'ws';
     /** chats of this channel start with it, so a router can tell them from others */
@@ -249,9 +249,9 @@ final class WebsocketChannel implements Channel, PollChannel, ContactChannel, Lo
     }
 
     /** Every chat of the WebSocket API is the private chat of one client. */
-    public function kindOf(string $chatId): \Mercurius\Messenger\ChatKind
+    public function kindOf(string $chatId): \Mercurius\Messenger\ChatType
     {
-        return \Mercurius\Messenger\ChatKind::Private;
+        return \Mercurius\Messenger\ChatType::Private;
     }
 
     public function capabilities(): Capabilities
