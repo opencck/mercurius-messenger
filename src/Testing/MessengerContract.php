@@ -17,22 +17,22 @@ use PHPUnit\Framework\TestCase;
  */
 abstract class MessengerContract extends TestCase
 {
-    abstract protected function channel(): Messenger;
+    abstract protected function messenger(): Messenger;
 
     /** a chat the channel can send to */
     abstract protected function chatId(): string;
 
     public function testNameIsStableAndNotEmpty(): void
     {
-        $channel = $this->channel();
+        $messenger = $this->messenger();
 
-        self::assertNotSame('', $channel->name());
-        self::assertSame($channel->name(), $channel->name());
+        self::assertNotSame('', $messenger->name());
+        self::assertSame($messenger->name(), $messenger->name());
     }
 
     public function testShortTextIsSent(): void
     {
-        $result = $this->channel()->send(new OutgoingMessage($this->chatId(), 'Привет'));
+        $result = $this->messenger()->send(new OutgoingMessage($this->chatId(), 'Привет'));
 
         self::assertTrue($result->success, (string) $result->error);
         self::assertNotNull($result->messageId);
@@ -41,10 +41,10 @@ abstract class MessengerContract extends TestCase
     /** Whether it is split is the channel's own choice; the long text must not be refused. */
     public function testTextLongerThanOneMessageIsDelivered(): void
     {
-        $channel = $this->channel();
-        $text = \str_repeat('а', $channel->capabilities()->maxMessageLength * 2 + 10);
+        $messenger = $this->messenger();
+        $text = \str_repeat('а', $messenger->capabilities()->maxMessageLength * 2 + 10);
 
-        $result = $channel->send(new OutgoingMessage($this->chatId(), $text));
+        $result = $messenger->send(new OutgoingMessage($this->chatId(), $text));
 
         self::assertTrue($result->success, (string) $result->error);
         self::assertNotNull($result->messageId);
@@ -52,24 +52,24 @@ abstract class MessengerContract extends TestCase
 
     public function testEditFollowsCapabilities(): void
     {
-        $channel = $this->channel();
-        $sent = $channel->send(new OutgoingMessage($this->chatId(), 'Первый'));
+        $messenger = $this->messenger();
+        $sent = $messenger->send(new OutgoingMessage($this->chatId(), 'Первый'));
         self::assertNotNull($sent->messageId);
 
-        $edited = $channel->edit($this->chatId(), $sent->messageId, 'Второй');
+        $edited = $messenger->edit($this->chatId(), $sent->messageId, 'Второй');
 
-        self::assertSame($channel->capabilities()->canEdit, $edited->success);
+        self::assertSame($messenger->capabilities()->canEdit, $edited->success);
     }
 
     public function testButtonOverTheLimitIsAFailedResultNotAnException(): void
     {
-        $channel = $this->channel();
-        $limit = $channel->capabilities()->maxButtonDataBytes;
+        $messenger = $this->messenger();
+        $limit = $messenger->capabilities()->maxButtonDataBytes;
         if ($limit >= Button::MAX_DATA_BYTES) {
             self::markTestSkipped('the channel takes every button data');
         }
 
-        $result = $channel->send(new OutgoingMessage(
+        $result = $messenger->send(new OutgoingMessage(
             $this->chatId(),
             'Подтвердите',
             buttons: [[new Button('Да', \str_repeat('a', $limit + 1))]],

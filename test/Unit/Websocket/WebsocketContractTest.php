@@ -11,11 +11,11 @@ use Mercurius\Messenger\Websocket\WebsocketMessenger;
 
 final class WebsocketContractTest extends MessengerContract
 {
-    protected function channel(): Messenger
+    protected function messenger(): Messenger
     {
-        $channel = new WebsocketMessenger();
-        $channel->attach($this->chatId(), new RecordingConnection());
-        return $channel;
+        $messenger = new WebsocketMessenger();
+        $messenger->attach($this->chatId(), new RecordingConnection());
+        return $messenger;
     }
 
     protected function chatId(): string

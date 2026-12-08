@@ -19,9 +19,9 @@ final class RoutingMessengerTest extends TestCase
 {
     private function channelWith(int $maxMessageLength): Messenger
     {
-        $channel = $this->createStub(Messenger::class);
-        $channel->method('capabilities')->willReturn(new Capabilities(true, $maxMessageLength, true));
-        return $channel;
+        $messenger = $this->createStub(Messenger::class);
+        $messenger->method('capabilities')->willReturn(new Capabilities(true, $maxMessageLength, true));
+        return $messenger;
     }
 
     public function testCapabilitiesFollowTheChannelOfTheChat(): void

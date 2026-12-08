@@ -13,7 +13,7 @@ use DateTimeImmutable;
 final readonly class IncomingPost
 {
     public function __construct(
-        public string $channel,
+        public string $messenger,
         public string $chatId,
         public ?string $chatTitle,
         public string $messageId,
@@ -27,6 +27,6 @@ final readonly class IncomingPost
 
     public function dedupeKey(): string
     {
-        return $this->channel . ':post:' . $this->updateId;
+        return $this->messenger . ':post:' . $this->updateId;
     }
 }

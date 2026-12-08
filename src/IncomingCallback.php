@@ -11,7 +11,7 @@ namespace Mercurius\Messenger;
 final readonly class IncomingCallback
 {
     public function __construct(
-        public string $channel,
+        public string $messenger,
         public string $callbackId,
         public string $chatId,
         public string $userId,
@@ -24,6 +24,6 @@ final readonly class IncomingCallback
 
     public function dedupeKey(): string
     {
-        return $this->channel . ':callback:' . $this->updateId;
+        return $this->messenger . ':callback:' . $this->updateId;
     }
 }

@@ -55,7 +55,7 @@ final class RecordingHandler implements MessageHandler
     public static function message(int $updateId, string $chatId, string $text): IncomingMessage
     {
         return new IncomingMessage(
-            channel: 'test',
+            messenger: 'test',
             chatId: $chatId,
             userId: $chatId,
             userName: null,

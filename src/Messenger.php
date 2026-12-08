@@ -15,7 +15,7 @@ namespace Mercurius\Messenger;
 interface Messenger
 {
     /**
-     * Stable channel name, e.g. `telegram`. Equals `IncomingMessage::$channel` of the messages it receives.
+     * Stable channel name, e.g. `telegram`. Equals `IncomingMessage::$messenger` of the messages it receives.
      */
     public function name(): string;
 

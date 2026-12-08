@@ -87,7 +87,7 @@ final class ChatDispatcher
     private static function glued(IncomingMessage $first, IncomingMessage $next): IncomingMessage
     {
         return new IncomingMessage(
-            $first->channel,
+            $first->messenger,
             $first->chatId,
             $first->userId,
             $first->userName,
@@ -111,7 +111,7 @@ final class ChatDispatcher
 
         if (\count($queue) >= $this->maxQueuePerChat) {
             $this->logger->warning('Chat queue is full, message dropped', [
-                'channel' => $message->channel,
+                'channel' => $message->messenger,
                 'chat_id' => $chatId,
                 'update_id' => $message->updateId,
             ]);
@@ -143,7 +143,7 @@ final class ChatDispatcher
             try {
                 $handler->handleCallback($callback);
             } catch (\Throwable $e) {
-                $this->logger->error('Callback handler failed', ['channel' => $callback->channel, 'error' => $e::class]);
+                $this->logger->error('Callback handler failed', ['channel' => $callback->messenger, 'error' => $e::class]);
             }
         })->ignore();
     }
@@ -161,7 +161,7 @@ final class ChatDispatcher
             try {
                 $handler->handleMembership($change);
             } catch (\Throwable $e) {
-                $this->logger->error('Membership handler failed', ['channel' => $change->channel, 'error' => $e::class]);
+                $this->logger->error('Membership handler failed', ['channel' => $change->messenger, 'error' => $e::class]);
             }
         })->ignore();
     }
@@ -179,7 +179,7 @@ final class ChatDispatcher
             try {
                 $handler->handlePost($post);
             } catch (\Throwable $e) {
-                $this->logger->error('Post handler failed', ['channel' => $post->channel, 'error' => $e::class]);
+                $this->logger->error('Post handler failed', ['channel' => $post->messenger, 'error' => $e::class]);
             }
         })->ignore();
     }
@@ -221,7 +221,7 @@ final class ChatDispatcher
                     $this->handler->handle($message);
                 } catch (\Throwable $e) {
                     $this->logger->error('Message handler failed', [
-                        'channel' => $message->channel,
+                        'channel' => $message->messenger,
                         'chat_id' => $chatId,
                         'update_id' => $message->updateId,
                         'exception' => $e,

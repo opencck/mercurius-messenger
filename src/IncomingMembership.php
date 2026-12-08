@@ -11,7 +11,7 @@ namespace Mercurius\Messenger;
 final readonly class IncomingMembership
 {
     public function __construct(
-        public string $channel,
+        public string $messenger,
         public string $chatId,
         public ?string $chatTitle,
         /** private, group, supergroup or channel */
@@ -36,6 +36,6 @@ final readonly class IncomingMembership
 
     public function dedupeKey(): string
     {
-        return $this->channel . ':membership:' . $this->updateId;
+        return $this->messenger . ':membership:' . $this->updateId;
     }
 }

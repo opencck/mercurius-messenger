@@ -22,11 +22,11 @@ final class WebsocketMessengerTest extends TestCase
 
     public function testAMessageWithButtonsGoesToTheClientOfTheChat(): void
     {
-        $channel = new WebsocketMessenger();
+        $messenger = new WebsocketMessenger();
         $client = self::connection();
-        $channel->attach('ws:p1', $client);
+        $messenger->attach('ws:p1', $client);
 
-        $result = $channel->send(new OutgoingMessage('ws:p1', 'Привет', buttons: [[new Button('Да', 'ap:1:y')]]));
+        $result = $messenger->send(new OutgoingMessage('ws:p1', 'Привет', buttons: [[new Button('Да', 'ap:1:y')]]));
 
         self::assertTrue($result->success);
         self::assertSame('message', $client->frames[0]['type']);
@@ -34,7 +34,7 @@ final class WebsocketMessengerTest extends TestCase
         self::assertSame($result->messageId, $client->frames[0]['id']);
         self::assertSame([[['text' => 'Да', 'data' => 'ap:1:y']]], $client->frames[0]['buttons']);
 
-        self::assertTrue($channel->edit('ws:p1', (string) $result->messageId, 'Пока')->success);
+        self::assertTrue($messenger->edit('ws:p1', (string) $result->messageId, 'Пока')->success);
         self::assertSame(['type' => 'edit', 'id' => $result->messageId, 'text' => 'Пока', 'buttons' => []], $client->frames[1]);
     }
 
@@ -53,76 +53,76 @@ final class WebsocketMessengerTest extends TestCase
 
     public function testAButtonOverTheLimitIsRefusedWithoutAFrame(): void
     {
-        $channel = new WebsocketMessenger();
+        $messenger = new WebsocketMessenger();
         $client = self::connection();
-        $channel->attach('ws:p1', $client);
+        $messenger->attach('ws:p1', $client);
         $rows = [[new Button('x', \str_repeat('a', 65))]];
 
-        self::assertFalse($channel->send(new OutgoingMessage('ws:p1', 'Привет', buttons: $rows))->success);
-        self::assertFalse($channel->edit('ws:p1', 'm1', 'Пока', buttons: $rows)->success);
+        self::assertFalse($messenger->send(new OutgoingMessage('ws:p1', 'Привет', buttons: $rows))->success);
+        self::assertFalse($messenger->edit('ws:p1', 'm1', 'Пока', buttons: $rows)->success);
         self::assertSame([], $client->frames);
     }
 
     public function testMessagesWhileNobodyIsConnectedWaitForTheClient(): void
     {
-        $channel = new WebsocketMessenger(outboxMax: 2);
-        $channel->send(new OutgoingMessage('ws:p1', 'один'));
-        $channel->send(new OutgoingMessage('ws:p1', 'два'));
-        $channel->send(new OutgoingMessage('ws:p1', 'три'));
+        $messenger = new WebsocketMessenger(outboxMax: 2);
+        $messenger->send(new OutgoingMessage('ws:p1', 'один'));
+        $messenger->send(new OutgoingMessage('ws:p1', 'два'));
+        $messenger->send(new OutgoingMessage('ws:p1', 'три'));
 
         $client = self::connection();
-        $channel->attach('ws:p1', $client);
+        $messenger->attach('ws:p1', $client);
 
         self::assertSame(['два', 'три'], array_column($client->frames, 'text'), 'the oldest is dropped over the limit');
-        $channel->send(new OutgoingMessage('ws:p1', 'четыре'));
+        $messenger->send(new OutgoingMessage('ws:p1', 'четыре'));
         self::assertCount(3, $client->frames, 'the outbox is not sent twice');
     }
 
     public function testAClosedConnectionIsForgotten(): void
     {
-        $channel = new WebsocketMessenger();
+        $messenger = new WebsocketMessenger();
         $client = self::connection();
-        $key = $channel->attach('ws:p1', $client);
-        $channel->detach('ws:p1', $key);
+        $key = $messenger->attach('ws:p1', $client);
+        $messenger->detach('ws:p1', $key);
 
-        $channel->send(new OutgoingMessage('ws:p1', 'потом'));
+        $messenger->send(new OutgoingMessage('ws:p1', 'потом'));
         self::assertSame([], $client->frames);
     }
 
     public function testIncomingFramesBecomeMessagesAndPresses(): void
     {
-        $channel = new WebsocketMessenger();
+        $messenger = new WebsocketMessenger();
         $client = self::connection();
-        $channel->attach('ws:p1', $client);
+        $messenger->attach('ws:p1', $client);
 
-        $message = $channel->receive('ws:p1', 'p1', 'Owner', json_encode(['type' => 'message', 'text' => 'сделай отчёт', 'files' => [['name' => 'a.txt', 'mime' => 'text/plain', 'content_base64' => base64_encode('hello')]]], JSON_THROW_ON_ERROR));
+        $message = $messenger->receive('ws:p1', 'p1', 'Owner', json_encode(['type' => 'message', 'text' => 'сделай отчёт', 'files' => [['name' => 'a.txt', 'mime' => 'text/plain', 'content_base64' => base64_encode('hello')]]], JSON_THROW_ON_ERROR));
         self::assertInstanceOf(IncomingMessage::class, $message);
-        self::assertSame('ws', $message->channel);
+        self::assertSame('ws', $message->messenger);
         self::assertSame('ws:p1', $message->chatId);
         self::assertSame('p1', $message->userId);
         self::assertTrue($message->isPrivateChat);
         self::assertSame('сделай отчёт', $message->text);
         self::assertCount(1, $message->attachments);
         self::assertSame('a.txt', $message->attachments[0]->fileName);
-        self::assertSame('hello', $channel->download($message->attachments[0]->fileId, 100));
-        self::assertNull($channel->download($message->attachments[0]->fileId, 2), 'over the limit');
+        self::assertSame('hello', $messenger->download($message->attachments[0]->fileId, 100));
+        self::assertNull($messenger->download($message->attachments[0]->fileId, 2), 'over the limit');
         self::assertSame('ack', $client->frames[0]['type'], 'the client learns the id of its message');
 
-        $press = $channel->receive('ws:p1', 'p1', 'Owner', '{"type":"callback","data":"ap:7:y","message_id":"m3"}');
+        $press = $messenger->receive('ws:p1', 'p1', 'Owner', '{"type":"callback","data":"ap:7:y","message_id":"m3"}');
         self::assertInstanceOf(IncomingCallback::class, $press);
         self::assertSame('ap:7:y', $press->data);
         self::assertSame('m3', $press->messageId);
-        $channel->answerCallback($press->callbackId, 'Готово');
+        $messenger->answerCallback($press->callbackId, 'Готово');
         self::assertSame(['type' => 'answer', 'callback_id' => $press->callbackId, 'text' => 'Готово', 'alert' => false], $client->frames[1]);
     }
 
     public function testBadFramesAreRefused(): void
     {
-        $channel = new WebsocketMessenger();
+        $messenger = new WebsocketMessenger();
         $refused = 0;
         foreach (['not json', '{"type":"message"}', '{"type":"message","text":5}', '{"type":"spam"}', '{"type":"message","text":"x","files":[{"name":"a","content_base64":"%%%"}]}'] as $frame) {
             try {
-                $channel->receive('ws:p1', 'p1', null, $frame);
+                $messenger->receive('ws:p1', 'p1', null, $frame);
                 self::fail($frame);
             } catch (\InvalidArgumentException) {
                 $refused++;
@@ -133,11 +133,11 @@ final class WebsocketMessengerTest extends TestCase
 
     public function testFilesArePassedWhole(): void
     {
-        $channel = new WebsocketMessenger();
+        $messenger = new WebsocketMessenger();
         $client = self::connection();
-        $channel->attach('ws:p1', $client);
+        $messenger->attach('ws:p1', $client);
 
-        self::assertTrue($channel->sendFile('ws:p1', 'r.txt', 'data', 'итог')->success);
+        self::assertTrue($messenger->sendFile('ws:p1', 'r.txt', 'data', 'итог')->success);
 
         self::assertSame('file', $client->frames[0]['type']);
         self::assertSame('r.txt', $client->frames[0]['name']);

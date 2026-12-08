@@ -18,7 +18,7 @@ use DateTimeImmutable;
 final readonly class IncomingMessage
 {
     /**
-     * @param string $channel name of the channel that received the message (`Messenger::name()`)
+     * @param string $messenger name of the channel that received the message (`Messenger::name()`)
      * @param string $text message text or media caption; empty for media without a caption and service messages
      * @param string $updateId platform delivery id used for deduplication (Telegram `update_id`)
      * @param string|null $threadId topic/thread inside the chat, if any
@@ -28,7 +28,7 @@ final readonly class IncomingMessage
      * @param list<Attachment> $repliedAttachments files of the message it replies to
      */
     public function __construct(
-        public string $channel,
+        public string $messenger,
         public string $chatId,
         public string $userId,
         public ?string $userName,
@@ -86,6 +86,6 @@ final readonly class IncomingMessage
      */
     public function dedupeKey(): string
     {
-        return $this->channel . ':' . $this->updateId;
+        return $this->messenger . ':' . $this->updateId;
     }
 }
