@@ -2,7 +2,7 @@
 
 [English](README.md) | **Русский** | [中文](README.cn.md)
 
-Единый интерфейс канала связи: нормализованная модель сообщения, возможности канала, необязательные возможности (темы, опросы, реакции, стрим ответа, сообщения для одного человека, статус сессии), маршрутизация между каналами, диспетчер чатов и канал WebSocket. Мессенджеры подключаются адаптерами в своих пакетах: [mercurius-messenger-telegram](https://github.com/opencck/mercurius-messenger-telegram) — Telegram; Slack и другие — следом.
+Единый интерфейс мессенджера: нормализованная модель сообщения, возможности мессенджера, необязательные возможности (темы, опросы, реакции, стрим ответа, сообщения для одного человека, статус сессии), маршрутизация между мессенджерами, диспетчер чатов и мессенджер WebSocket. Мессенджеры подключаются адаптерами в своих пакетах: [mercurius-messenger-telegram](https://github.com/opencck/mercurius-messenger-telegram) — Telegram; Slack и другие — следом.
 
 Часть проекта [Меркурий (Mercurius)](https://github.com/opencck/mercurius) — автономного персонального агента. Пакет не зависит от приложения Меркурия и может использоваться отдельно.
 
@@ -25,27 +25,27 @@ composer require opencck/mercurius-messenger:dev-master
 
 ### Адаптеры
 
-Мессенджер — отдельный пакет: он реализует `Messenger` (и те необязательные интерфейсы, которые поддерживает) и переводит свои обновления в `IncomingMessage`. Каждый адаптер прогоняет `Testing\MessengerContract` — общий тест договора канала — на поддельном сервере своего мессенджера.
+Мессенджер — отдельный пакет: он реализует `Messenger` (и те необязательные интерфейсы, которые поддерживает) и переводит свои обновления в `IncomingMessage`. Каждый адаптер прогоняет `Testing\MessengerContract` — общий тест договора мессенджера — на поддельном сервере своего мессенджера.
 
 ### Ответ по мере генерации
 
 ```php
-$first = $channel->send(new OutgoingMessage($chatId, 'Думаю…'));
+$first = $messenger->send(new OutgoingMessage($chatId, 'Думаю…'));
 foreach ($deltas as $textSoFar) {
-    $channel->edit($chatId, $first->messageId, $textSoFar); // правки чаще раза в секунду склеиваются
+    $messenger->edit($chatId, $first->messageId, $textSoFar); // правки чаще раза в секунду склеиваются
 }
 ```
 
-### Канал WebSocket
+### Мессенджер WebSocket
 
-`Websocket\WebsocketMessenger` — второй канал: JSON-кадры по WebSocket, у каждого клиента свой личный чат
+`Websocket\WebsocketMessenger` — второй мессенджер: JSON-кадры по WebSocket, у каждого клиента свой личный чат
 (`ws:<имя>`). Пакет не зависит от библиотеки WebSocket: приложение проверяет клиента, оборачивает соединение в
 `Websocket\Connection`, привязывает его к чату и передаёт полученные кадры в `receive()`. Отправленное, пока клиента
 чата нет, ждёт в ограниченной очереди.
 
 ```php
 $ws = new WebsocketMessenger();
-$channel = new RoutingMessenger($telegram, [WebsocketMessenger::PREFIX => $ws]); // чаты ws:… уходят в сокет
+$messenger = new RoutingMessenger($telegram, [WebsocketMessenger::PREFIX => $ws]); // чаты ws:… уходят в сокет
 
 $key = $ws->attach('ws:p1', $connection);
 $incoming = $ws->receive('ws:p1', 'p1', 'Owner', $frame); // IncomingMessage или IncomingCallback
@@ -63,18 +63,18 @@ $ws->detach('ws:p1', $key);
 | `Messenger` | `name()`, `send(OutgoingMessage): SendResult`, `edit(chatId, messageId, text, ParseMode = Plain, buttons = []): SendResult` (у сообщения остаются ровно эти кнопки), `answerCallback(callbackId, text, alert)`, `sendFile(chatId, fileName, content, caption, threadId): SendResult`, `sendMedia(chatId, MediaKind, fileName, content, caption, threadId)` (документ, фото, аудио, видео, голосовое, анимация), `download(fileId, maxBytes): ?string` (входящий файл; null — больше предела или не скачался), `delete(chatId, messageId)`, `leave(chatId)`; `typing(chatId)`, `capabilities(): Capabilities` |
 | `ForumMessenger` (необязательный) | темы форума: `createTopic(chatId, name): ?string` (номер темы), `editTopic`, `closeTopic`, `reopenTopic`, `deleteTopic` — без исключений, при неудаче false или null |
 | `RightsMessenger` (необязательный) | `rights(chatId): ?BotRights` — статус бота в группе, видит ли он все сообщения (режим приватности выключен или он администратор), может ли управлять темами и удалять их; при неудаче null |
-| `PollMessenger`, `ContactMessenger`, `LocationMessenger` (необязательные) | `sendPoll(chatId, question, options, anonymous, multiple, threadId)`, `sendContact(chatId, phone, firstName, lastName, threadId)`, `sendLocation(chatId, latitude, longitude, threadId)`; проверка — `instanceof`. `RoutingMessenger` предлагает все и отвечает неудачей для чата канала, у которого такого нет |
-| `Capabilities`, `Formatting` | что умеет канал: правка, длина сообщения, кнопки и их пределы, удаление, диалект разметки (`telegram-html`, `slack-mrkdwn`, `markdown`, `plain`), интервал отправки, текст в «печатает», треды, темы, пределы файлов; всё, кроме первых трёх полей, — с умолчаниями |
+| `PollMessenger`, `ContactMessenger`, `LocationMessenger` (необязательные) | `sendPoll(chatId, question, options, anonymous, multiple, threadId)`, `sendContact(chatId, phone, firstName, lastName, threadId)`, `sendLocation(chatId, latitude, longitude, threadId)`; проверка — `instanceof`. `RoutingMessenger` предлагает все и отвечает неудачей для чата мессенджера, у которого такого нет |
+| `Capabilities`, `Formatting` | что умеет мессенджер: правка, длина сообщения, кнопки и их пределы, удаление, диалект разметки (`telegram-html`, `slack-mrkdwn`, `markdown`, `plain`), интервал отправки, текст в «печатает», треды, темы, пределы файлов; всё, кроме первых трёх полей, — с умолчаниями |
 | `AnswerStreamMessenger`, `ReactionMessenger`, `EphemeralMessenger`, `SessionStatusMessenger` (необязательные) | нативный стрим ответа (`startStream`, `appendStream`, `streamStep` — шаги запуска, `stopStream` с кнопками отзыва), реакция на сообщение, сообщение, которое видит один человек, состояние агента в беседе (`SessionStatus`); `RoutingMessenger` предлагает их все |
 | `ChatType`, `RepliedMessage`, `ChatMove` | нормализованные части `IncomingMessage`: личный чат, группа или канал; сообщение, на которое ответ (автор, текст); чат, получивший новый id |
-| `RoutingMessenger` | один `Messenger` поверх нескольких: чат, id которого начинается с приставки (`ws:`), уходит своему каналу, остальное — каналу по умолчанию; `capabilitiesOf(chatId)` — возможности канала этого чата |
-| `Testing\MessengerContract` | абстрактный тест PHPUnit, который проходит каждый канал; наследник задаёт `channel()` и `chatId()` |
-| `IncomingMessage` | неизменяемое нормализованное сообщение: channel, chatId, userId, userName, displayName, text, messageId, replyToMessageId, isPrivateChat, receivedAt, updateId (`dedupeKey()`), threadId, isEdited, raw, attachments (`Attachment`), repliedAttachments (файлы сообщения, на которое это ответ), chatKind, chatTitle, isForum, threadIsConversation, topicName, topicOpened, forwarded, quote, replied, moved, contentSummary (чем было сообщение без текста) |
+| `RoutingMessenger` | один `Messenger` поверх нескольких: чат, id которого начинается с приставки (`ws:`), уходит своему мессенджеру, остальное — мессенджеру по умолчанию; `capabilitiesOf(chatId)` — возможности мессенджера этого чата |
+| `Testing\MessengerContract` | абстрактный тест PHPUnit, который проходит каждый мессенджер; наследник задаёт `messenger()` и `chatId()` |
+| `IncomingMessage` | неизменяемое нормализованное сообщение: messenger, chatId, userId, userName, displayName, text, messageId, replyToMessageId, isPrivateChat, receivedAt, updateId (`dedupeKey()`), threadId, isEdited, raw, attachments (`Attachment`), repliedAttachments (файлы сообщения, на которое это ответ), chatKind, chatTitle, isForum, threadIsConversation, topicName, topicOpened, forwarded, quote, replied, moved, contentSummary (чем было сообщение без текста) |
 | `Attachment`, `AttachmentKind` | файл, пришедший с сообщением: вид (`voice`, `audio`, `video_note`, `photo`, `video`, `animation`, `document`), fileId для `Messenger::download`, fileName, mimeType, size, duration, width, height, forwarded; фото — самый большой размер, стикеры пропускаются |
 | `OutgoingMessage` | chatId, text, replyToMessageId, `ParseMode` (`plain`, `markdown`, `html`, `markdown_v2`), threadId, disableLinkPreview, buttons (ряды `Button`) |
-| `Button` | кнопка под сообщением: текст и до 2000 байт данных нажатия; предел канала — `Capabilities::$maxButtonDataBytes` (Telegram — 64), сверх него `send` и `edit` возвращают неудачный `SendResult`, не обращаясь к мессенджеру |
+| `Button` | кнопка под сообщением: текст и до 2000 байт данных нажатия; предел мессенджера — `Capabilities::$maxButtonDataBytes` (Telegram — 64), сверх него `send` и `edit` возвращают неудачный `SendResult`, не обращаясь к мессенджеру |
 | `IncomingCallback`, `CallbackHandler` | нажатие кнопки и его обработчик; нажатия идут в обход очереди чата (`ChatDispatcher::dispatchCallback`) |
-| `IncomingPost`, `PostHandler` | пост канала, где бот — администратор, или его правка (`channel_post`, `edited_channel_post`); в обход очереди чата (`ChatDispatcher::dispatchPost`) |
+| `IncomingPost`, `PostHandler` | пост паблика (канала Telegram), где бот — администратор, или его правка (`channel_post`, `edited_channel_post`); в обход очереди чата (`ChatDispatcher::dispatchPost`) |
 | `IncomingMembership`, `MembershipHandler` | бота добавили в чат или убрали из него (`my_chat_member`), кто это сделал и права администратора (`rights`: `can_post_messages`…); тоже в обход очереди чата (`ChatDispatcher::dispatchMembership`). Long polling запрашивает это по умолчанию; в `setWebhook` передайте `my_chat_member` сами |
 | `SendResult` | `ok()` / `failed()`: success, messageId, continuationMessageIds (текст разбит), `SendErrorKind` (`too_long`, `bad_format`, `forbidden`, `not_found`, `rate_limited`, `transient`, `unknown`), retryAfter, error |
 | `MessageHandler` | `handle(IncomingMessage): void` — реализует приложение |

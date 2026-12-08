@@ -232,7 +232,7 @@ final class RoutingMessenger implements
      * What the channel of this chat can do: a WebSocket chat gets the limits of the WebSocket channel, not of the
      * default one.
      *
-     * spec: brief/channels.md#возможности-канала
+     * spec: brief/channels.md#возможности-мессенджера
      */
     public function capabilitiesOf(string $chatId): Capabilities
     {

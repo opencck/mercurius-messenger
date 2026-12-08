@@ -9,7 +9,7 @@ namespace Mercurius\Messenger;
  * (no edit: send a new message instead; no buttons: a numbered list). Every field past the first three has a
  * default, so a channel that names only those keeps working.
  *
- * spec: brief/channels.md#возможности-канала — the fields and what a caller does without each
+ * spec: brief/channels.md#возможности-мессенджера — the fields and what a caller does without each
  * ref: references/hermes-agent/gateway/platforms/base.py@e96221fa:L1780-L1810 (BasePlatformAdapter flags) — a
  *      capability is a declared flag of the adapter and the caller falls back without it; here it is one value
  *      object per channel rather than class attributes

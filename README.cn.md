@@ -32,19 +32,19 @@ composer require opencck/mercurius-messenger:dev-master
 ### 流式回复
 
 ```php
-$first = $channel->send(new OutgoingMessage($chatId, 'Thinking…'));
+$first = $messenger->send(new OutgoingMessage($chatId, 'Thinking…'));
 foreach ($deltas as $textSoFar) {
-    $channel->edit($chatId, $first->messageId, $textSoFar); // edits within 1 s are coalesced
+    $messenger->edit($chatId, $first->messageId, $textSoFar); // edits within 1 s are coalesced
 }
 ```
 
-### WebSocket 通道
+### WebSocket 即时通讯
 
 `Websocket\WebsocketMessenger` 是第二个通道：基于 WebSocket 的 JSON 帧，每个客户端一个私聊（`ws:<name>`）。该包不依赖任何 WebSocket 库：应用负责验证客户端身份，把它的连接包装成 `Websocket\Connection`，将其挂接到该聊天，并把收到的帧交给 `receive()`。该聊天没有任何客户端连接期间发送的内容，会在有界的发件箱中等待。
 
 ```php
 $ws = new WebsocketMessenger();
-$channel = new RoutingMessenger($telegram, [WebsocketMessenger::PREFIX => $ws]); // ws:… chats go to the socket
+$messenger = new RoutingMessenger($telegram, [WebsocketMessenger::PREFIX => $ws]); // ws:… chats go to the socket
 
 $key = $ws->attach('ws:p1', $connection);
 $incoming = $ws->receive('ws:p1', 'p1', 'Owner', $frame); // IncomingMessage or IncomingCallback
@@ -66,8 +66,8 @@ $ws->detach('ws:p1', $key);
 | `AnswerStreamMessenger`、`ReactionMessenger`、`EphemeralMessenger`、`SessionStatusMessenger`（可选） | 原生流式回复（`startStream`、`appendStream`、运行步骤 `streamStep`、带反馈按钮的 `stopStream`）、对消息的表情回应、仅一人可见的消息、智能体在会话中的状态（`SessionStatus`）；`RoutingMessenger` 全部提供 |
 | `ChatType`、`RepliedMessage`、`ChatMove` | `IncomingMessage` 的规范化部分：私聊、群组或频道；被回复的消息（作者、文本）；获得新 id 的聊天 |
 | `RoutingMessenger` | 多个通道之上的一个 `Messenger`：id 以前缀（`ws:`）开头的聊天交给对应通道，其余交给默认通道；`capabilitiesOf(chatId)` 给出该聊天所属通道的能力 |
-| `Testing\MessengerContract` | 每个通道都要通过的抽象 PHPUnit 测试；子类实现 `channel()` 和 `chatId()` |
-| `IncomingMessage` | 不可变的规范化消息：channel、chatId、userId、userName、displayName、text、messageId、replyToMessageId、isPrivateChat、receivedAt、updateId（`dedupeKey()`）、threadId、isEdited、raw、attachments（`Attachment`）、repliedAttachments（所回复消息的文件）、chatKind、chatTitle、isForum、threadIsConversation、topicName、topicOpened、forwarded、quote、replied、moved、contentSummary（无文本消息原本是什么） |
+| `Testing\MessengerContract` | 每个即时通讯都要通过的抽象 PHPUnit 测试；子类实现 `messenger()` 和 `chatId()` |
+| `IncomingMessage` | 不可变的规范化消息：messenger、chatId、userId、userName、displayName、text、messageId、replyToMessageId、isPrivateChat、receivedAt、updateId（`dedupeKey()`）、threadId、isEdited、raw、attachments（`Attachment`）、repliedAttachments（所回复消息的文件）、chatKind、chatTitle、isForum、threadIsConversation、topicName、topicOpened、forwarded、quote、replied、moved、contentSummary（无文本消息原本是什么） |
 | `Attachment`、`AttachmentKind` | 随消息而来的文件：kind（`voice`、`audio`、`video_note`、`photo`、`video`、`animation`、`document`）、供 `Messenger::download` 使用的 fileId、fileName、mimeType、size、duration、width、height、forwarded；照片取其最大尺寸，贴纸被跳过 |
 | `OutgoingMessage` | chatId、text、replyToMessageId、`ParseMode`（`plain`、`markdown`、`html`、`markdown_v2`）、threadId、disableLinkPreview、buttons（`Button` 的行） |
 | `Button` | 内联按钮：文本和最多 2000 字节的回调数据；通道的上限为 `Capabilities::$maxButtonDataBytes`（Telegram：64），超过时 `send` 和 `edit` 不调用平台，直接返回失败的 `SendResult` |
