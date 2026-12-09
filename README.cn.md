@@ -4,7 +4,7 @@
 
 > 本文由模型翻译，尚未经人工审校；如有出入，以英文版为准。
 
-统一的消息通道接口：规范化消息模型、通道能力、可选功能（话题、投票、表情回应、流式回复、仅一人可见的消息、会话状态）、通道间路由、聊天调度器和 WebSocket 通道。各即时通讯平台以适配器形式放在各自的包中：Telegram 为 [mercurius-messenger-telegram](https://github.com/opencck/mercurius-messenger-telegram)；Slack 等随后加入。
+统一的消息平台接口：规范化消息模型、消息平台能力、可选功能（话题、投票、表情回应、流式回复、仅一人可见的消息、会话状态）、消息平台间路由、聊天调度器和 WebSocket 消息平台。各消息平台以适配器形式放在各自的包中：Telegram 为 [mercurius-messenger-telegram](https://github.com/opencck/mercurius-messenger-telegram)；Slack 等随后加入。
 
 [Mercurius](https://github.com/opencck/mercurius) 的一部分——一个自主的个人智能体。该包不依赖 Mercurius 应用，可以单独使用。
 
@@ -27,7 +27,7 @@ composer require opencck/mercurius-messenger:dev-master
 
 ### 适配器
 
-每个即时通讯平台是一个独立的包：它实现 `Messenger`（以及它支持的可选接口），并把自己的更新转换为 `IncomingMessage`。每个适配器都在其平台的模拟服务器上运行 `Testing\MessengerContract`——通道的通用契约测试。
+每个消息平台是一个独立的包：它实现 `Messenger`（以及它支持的可选接口），并把自己的更新转换为 `IncomingMessage`。每个适配器都在其平台的模拟服务器上运行 `Testing\MessengerContract`——消息平台的通用契约测试。
 
 ### 流式回复
 
@@ -38,9 +38,9 @@ foreach ($deltas as $textSoFar) {
 }
 ```
 
-### WebSocket 即时通讯
+### WebSocket 消息平台
 
-`Websocket\WebsocketMessenger` 是第二个通道：基于 WebSocket 的 JSON 帧，每个客户端一个私聊（`ws:<name>`）。该包不依赖任何 WebSocket 库：应用负责验证客户端身份，把它的连接包装成 `Websocket\Connection`，将其挂接到该聊天，并把收到的帧交给 `receive()`。该聊天没有任何客户端连接期间发送的内容，会在有界的发件箱中等待。
+`Websocket\WebsocketMessenger` 是第二个消息平台：基于 WebSocket 的 JSON 帧，每个客户端一个私聊（`ws:<name>`）。该包不依赖任何 WebSocket 库：应用负责验证客户端身份，把它的连接包装成 `Websocket\Connection`，将其挂接到该聊天，并把收到的帧交给 `receive()`。该聊天没有任何客户端连接期间发送的内容，会在有界的发件箱中等待。
 
 ```php
 $ws = new WebsocketMessenger();
@@ -61,16 +61,16 @@ $ws->detach('ws:p1', $key);
 | `Messenger` | `name()`、`send(OutgoingMessage): SendResult`、`edit(chatId, messageId, text, ParseMode = Plain, buttons = []): SendResult`（消息恰好得到这些按钮）、`answerCallback(callbackId, text, alert)`、`sendFile(chatId, fileName, content, caption, threadId): SendResult`、`sendMedia(chatId, MediaKind, fileName, content, caption, threadId)`（document、photo、audio、video、voice、animation）、`download(fileId, maxBytes): ?string`（收到的文件；过大或未下载时为 null）、`delete(chatId, messageId)`、`leave(chatId)`；`typing(chatId)`、`capabilities(): Capabilities`（`canEdit`、`maxMessageLength`、`supportsButtons`） |
 | `ForumMessenger`（可选） | 论坛话题：`createTopic(chatId, name): ?string`（线程 id）、`editTopic`、`closeTopic`、`reopenTopic`、`deleteTopic`——尽力而为，失败时返回 false 或 null |
 | `RightsMessenger`（可选） | `rights(chatId): ?BotRights`——机器人在群组中的状态、是否能看到所有消息（隐私模式关闭或为管理员）、能否管理和删除话题；失败时返回 null |
-| `PollMessenger`、`ContactMessenger`、`LocationMessenger`（可选） | `sendPoll(chatId, question, options, anonymous, multiple, threadId)`、`sendContact(chatId, phone, firstName, lastName, threadId)`、`sendLocation(chatId, latitude, longitude, threadId)`；用 `instanceof` 检查。`RoutingMessenger` 提供所有这些接口，并对没有它们的通道的聊天返回失败 |
-| `Capabilities`、`Formatting` | 通道能做什么：编辑、消息长度、按钮及其上限、删除、标记方言（`telegram-html`、`slack-mrkdwn`、`markdown`、`plain`）、发送间隔、带文本的“正在输入”、线程、话题、文件上限；除前三个字段外均有默认值 |
+| `PollMessenger`、`ContactMessenger`、`LocationMessenger`（可选） | `sendPoll(chatId, question, options, anonymous, multiple, threadId)`、`sendContact(chatId, phone, firstName, lastName, threadId)`、`sendLocation(chatId, latitude, longitude, threadId)`；用 `instanceof` 检查。`RoutingMessenger` 提供所有这些接口，并对没有它们的消息平台的聊天返回失败 |
+| `Capabilities`、`Formatting` | 消息平台能做什么：编辑、消息长度、按钮及其上限、删除、标记方言（`telegram-html`、`slack-mrkdwn`、`markdown`、`plain`）、发送间隔、带文本的“正在输入”、线程、话题、文件上限；除前三个字段外均有默认值 |
 | `AnswerStreamMessenger`、`ReactionMessenger`、`EphemeralMessenger`、`SessionStatusMessenger`（可选） | 原生流式回复（`startStream`、`appendStream`、运行步骤 `streamStep`、带反馈按钮的 `stopStream`）、对消息的表情回应、仅一人可见的消息、智能体在会话中的状态（`SessionStatus`）；`RoutingMessenger` 全部提供 |
 | `ChatType`、`RepliedMessage`、`ChatMove` | `IncomingMessage` 的规范化部分：私聊、群组或频道；被回复的消息（作者、文本）；获得新 id 的聊天 |
-| `RoutingMessenger` | 多个通道之上的一个 `Messenger`：id 以前缀（`ws:`）开头的聊天交给对应通道，其余交给默认通道；`capabilitiesOf(chatId)` 给出该聊天所属通道的能力 |
-| `Testing\MessengerContract` | 每个即时通讯都要通过的抽象 PHPUnit 测试；子类实现 `messenger()` 和 `chatId()` |
+| `RoutingMessenger` | 多个消息平台之上的一个 `Messenger`：id 以前缀（`ws:`）开头的聊天交给对应消息平台，其余交给默认消息平台；`capabilitiesOf(chatId)` 给出该聊天所属消息平台的能力 |
+| `Testing\MessengerContract` | 每个消息平台都要通过的抽象 PHPUnit 测试；子类实现 `messenger()` 和 `chatId()` |
 | `IncomingMessage` | 不可变的规范化消息：messenger、chatId、userId、userName、displayName、text、messageId、replyToMessageId、isPrivateChat、receivedAt、updateId（`dedupeKey()`）、threadId、isEdited、raw、attachments（`Attachment`）、repliedAttachments（所回复消息的文件）、chatKind、chatTitle、isForum、threadIsConversation、topicName、topicOpened、forwarded、quote、replied、moved、contentSummary（无文本消息原本是什么） |
 | `Attachment`、`AttachmentKind` | 随消息而来的文件：kind（`voice`、`audio`、`video_note`、`photo`、`video`、`animation`、`document`）、供 `Messenger::download` 使用的 fileId、fileName、mimeType、size、duration、width、height、forwarded；照片取其最大尺寸，贴纸被跳过 |
 | `OutgoingMessage` | chatId、text、replyToMessageId、`ParseMode`（`plain`、`markdown`、`html`、`markdown_v2`）、threadId、disableLinkPreview、buttons（`Button` 的行） |
-| `Button` | 内联按钮：文本和最多 2000 字节的回调数据；通道的上限为 `Capabilities::$maxButtonDataBytes`（Telegram：64），超过时 `send` 和 `edit` 不调用平台，直接返回失败的 `SendResult` |
+| `Button` | 内联按钮：文本和最多 2000 字节的回调数据；消息平台的上限为 `Capabilities::$maxButtonDataBytes`（Telegram：64），超过时 `send` 和 `edit` 不调用平台，直接返回失败的 `SendResult` |
 | `IncomingCallback`、`CallbackHandler` | 一次按钮点击及其处理器；点击绕过聊天队列（`ChatDispatcher::dispatchCallback`） |
 | `IncomingPost`、`PostHandler` | 机器人为管理员的频道中的一条帖子或其编辑（`channel_post`、`edited_channel_post`）；绕过聊天队列（`ChatDispatcher::dispatchPost`） |
 | `IncomingMembership`、`MembershipHandler` | 机器人被加入某个聊天或被移出（`my_chat_member`），含操作者及其管理员权限（`rights`：`can_post_messages`…）；同样绕过聊天队列（`ChatDispatcher::dispatchMembership`）。长轮询默认会请求它；也要把 `my_chat_member` 传给 `setWebhook` |
