@@ -12,7 +12,7 @@ namespace Mercurius\Messenger;
  * Methods do not throw on platform errors: they return a failed `SendResult`. Cancellation and programming errors
  * still propagate.
  *
- * spec: packages/messenger/BRIEF.md#устройство
+ * spec: packages/messenger/BRIEF.md#как-устроено
  */
 interface Messenger
 {
