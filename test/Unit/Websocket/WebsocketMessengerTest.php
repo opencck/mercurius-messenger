@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Mercurius\Messenger\Test\Unit\Websocket;
 
 use Mercurius\Messenger\Button;
+use Mercurius\Messenger\ChatType;
 use Mercurius\Messenger\IncomingCallback;
 use Mercurius\Messenger\IncomingMessage;
 use Mercurius\Messenger\OutgoingMessage;
 use Mercurius\Messenger\RoutingMessenger;
 use Mercurius\Messenger\Test\Support\RecordingConnection;
+use Mercurius\Messenger\Websocket\DuplicateMessage;
 use Mercurius\Messenger\Websocket\WebsocketMessenger;
 use PHPUnit\Framework\TestCase;
 
@@ -35,7 +37,7 @@ final class WebsocketMessengerTest extends TestCase
         self::assertSame([[['text' => 'Да', 'data' => 'ap:1:y']]], $client->frames[0]['buttons']);
 
         self::assertTrue($messenger->edit('ws:p1', (string) $result->messageId, 'Пока')->success);
-        self::assertSame(['type' => 'edit', 'id' => $result->messageId, 'text' => 'Пока', 'buttons' => []], $client->frames[1]);
+        self::assertSame(['type' => 'edit', 'id' => $result->messageId, 'text' => 'Пока', 'buttons' => [], 'chat' => 'ws:p1', 'seq' => 2], $client->frames[1]);
     }
 
     public function testFileLimitsAreThoseOfTheSocket(): void
@@ -113,7 +115,7 @@ final class WebsocketMessengerTest extends TestCase
         self::assertSame('ap:7:y', $press->data);
         self::assertSame('m3', $press->messageId);
         $messenger->answerCallback($press->callbackId, 'Готово');
-        self::assertSame(['type' => 'answer', 'callback_id' => $press->callbackId, 'text' => 'Готово', 'alert' => false], $client->frames[1]);
+        self::assertSame(['type' => 'answer', 'callback_id' => $press->callbackId, 'text' => 'Готово', 'alert' => false, 'chat' => 'ws:p1', 'seq' => 1], $client->frames[1]);
     }
 
     public function testBadFramesAreRefused(): void
@@ -178,5 +180,261 @@ final class WebsocketMessengerTest extends TestCase
         self::assertFalse($router->closeTopic('ws:p1', '5'));
         self::assertTrue($router->sendPoll('ws:p1', 'Куда?', ['А', 'Б'])->success, 'the socket has polls');
         self::assertSame('poll', $client->frames[0]['type'] ?? null);
+    }
+
+    /** @return array{WebsocketMessenger, RecordingConnection, RecordingConnection, RecordingConnection} */
+    private static function sharedChat(): array
+    {
+        $messenger = new WebsocketMessenger();
+        $messenger->useAudience(static fn(string $chatId): ?array => $chatId === 'ws:c7' ? ['ws:p1', 'ws:p2'] : null);
+        $p1 = self::connection();
+        $p2 = self::connection();
+        $p3 = self::connection();
+        $messenger->attach('ws:p1', $p1);
+        $messenger->attach('ws:p2', $p2);
+        $messenger->attach('ws:p3', $p3);
+        return [$messenger, $p1, $p2, $p3];
+    }
+
+    private static function frame(string $text, ?string $chat = null, ?string $clientId = null): string
+    {
+        $frame = ['type' => 'message', 'text' => $text];
+        if ($chat !== null) {
+            $frame['chat'] = $chat;
+        }
+        if ($clientId !== null) {
+            $frame['client_id'] = $clientId;
+        }
+        return json_encode($frame, JSON_THROW_ON_ERROR);
+    }
+
+    public function testFrameOfAppChatReachesEveryMemberOfItsAudience(): void
+    {
+        [$messenger, $p1, $p2, $p3] = self::sharedChat();
+
+        $messenger->send(new OutgoingMessage('ws:c7', 'всем'));
+
+        foreach ([$p1, $p2] as $member) {
+            self::assertCount(1, $member->frames);
+            self::assertSame('всем', $member->frames[0]['text']);
+            self::assertSame('ws:c7', $member->frames[0]['chat']);
+            self::assertSame(1, $member->frames[0]['seq']);
+        }
+        self::assertSame([], $p3->frames, 'not a member of the chat');
+    }
+
+    public function testAMemberWhoIsAwayGetsTheFrameOfAppChatOnReturn(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $messenger->useAudience(static fn(string $chatId): array => ['ws:p1', 'ws:p2']);
+        $p1 = self::connection();
+        $messenger->attach('ws:p1', $p1);
+
+        $messenger->send(new OutgoingMessage('ws:c7', 'пока тебя не было'));
+        $p2 = self::connection();
+        $messenger->attach('ws:p2', $p2);
+
+        self::assertCount(1, $p1->frames);
+        self::assertSame('пока тебя не было', $p2->frames[0]['text'] ?? null, 'the outbox keeps the frame per member address');
+        self::assertSame('ws:c7', $p2->frames[0]['chat'] ?? null);
+    }
+
+    public function testFramesCarryChatAndSequence(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $client = self::connection();
+        $messenger->attach('ws:p1', $client);
+
+        $messenger->send(new OutgoingMessage('ws:p1', 'один'));
+        $messenger->send(new OutgoingMessage('ws:p1', 'два'));
+
+        self::assertSame([1, 2], array_column($client->frames, 'seq'));
+        self::assertSame(['ws:p1', 'ws:p1'], array_column($client->frames, 'chat'));
+    }
+
+    public function testUnknownAppChatIsNotDelivered(): void
+    {
+        [$messenger, $p1, $p2, $p3] = self::sharedChat();
+        $recorded = [];
+        $messenger->useRecorder(static function (string $chatId, array $frame) use (&$recorded): void {
+            $recorded[] = $chatId;
+        });
+
+        $messenger->send(new OutgoingMessage('ws:c9', 'никому'));
+        $late = self::connection();
+        $messenger->attach('ws:c9', $late);
+
+        self::assertSame([], $p1->frames);
+        self::assertSame([], $p2->frames);
+        self::assertSame([], $p3->frames);
+        self::assertSame([], $late->frames, 'nothing queued');
+        self::assertSame([], $recorded);
+    }
+
+    public function testRepeatedClientIdGivesTheSameAck(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $client = self::connection();
+        $messenger->attach('ws:p1', $client);
+
+        $first = $messenger->receive('ws:p1', 'p1', null, self::frame('привет', clientId: 'x1'));
+        $again = $messenger->receive('ws:p1', 'p1', null, self::frame('привет', clientId: 'x1'));
+
+        self::assertInstanceOf(IncomingMessage::class, $first);
+        self::assertInstanceOf(DuplicateMessage::class, $again);
+        self::assertSame($first->messageId, $again->ackId);
+        self::assertSame('ws:p1', $again->chatId);
+        self::assertCount(2, $client->frames, 'the receipt is sent again');
+        foreach ($client->frames as $ack) {
+            self::assertSame(['type' => 'ack', 'id' => $first->messageId, 'chat' => 'ws:p1', 'clientId' => 'x1'], $ack);
+        }
+    }
+
+    public function testClientIdIsPerChat(): void
+    {
+        [$messenger] = self::sharedChat();
+
+        $personal = $messenger->receive('ws:p1', 'p1', null, self::frame('a', clientId: 'x1'));
+        $shared = $messenger->receive('ws:p1', 'p1', null, self::frame('a', 'ws:c7', 'x1'));
+
+        self::assertInstanceOf(IncomingMessage::class, $personal);
+        self::assertInstanceOf(IncomingMessage::class, $shared);
+        self::assertSame('ws:p1', $personal->chatId);
+        self::assertSame('ws:c7', $shared->chatId);
+        self::assertNotSame($personal->messageId, $shared->messageId);
+    }
+
+    public function testClientIdIsPerSender(): void
+    {
+        [$messenger, $p1, $p2] = self::sharedChat();
+
+        $one = $messenger->receive('ws:p1', 'p1', null, self::frame('a', 'ws:c7', 'x1'));
+        $two = $messenger->receive('ws:p2', 'p2', null, self::frame('b', 'ws:c7', 'x1'));
+
+        self::assertInstanceOf(IncomingMessage::class, $one);
+        self::assertInstanceOf(IncomingMessage::class, $two);
+        self::assertSame([['type' => 'ack', 'id' => $one->messageId, 'chat' => 'ws:c7', 'clientId' => 'x1']], $p1->frames);
+        self::assertSame([['type' => 'ack', 'id' => $two->messageId, 'chat' => 'ws:c7', 'clientId' => 'x1']], $p2->frames, 'nobody sees the receipt of another member');
+    }
+
+    public function testAnAckIsNotAChatEvent(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $client = self::connection();
+        $messenger->attach('ws:p1', $client);
+        $recorded = [];
+        $messenger->useRecorder(static function (string $chatId, array $frame) use (&$recorded): void {
+            $recorded[] = $frame;
+        });
+
+        $messenger->receive('ws:p1', 'p1', null, self::frame('a'));
+        $messenger->send(new OutgoingMessage('ws:p1', 'ответ'));
+
+        self::assertSame(['type' => 'ack', 'id' => $client->frames[0]['id'], 'chat' => 'ws:p1'], $client->frames[0], 'no seq, no clientId when none was given');
+        self::assertSame(1, $client->frames[1]['seq'], 'the ack takes no number');
+        self::assertSame(['message'], array_column($recorded, 'type'));
+        self::assertSame([], $messenger->since('ws:p1', 1, $messenger->epoch()));
+    }
+
+    public function testRememberedClientIdsAreForgottenAfterADay(): void
+    {
+        $now = 1_000_000;
+        $messenger = new WebsocketMessenger(clock: static function () use (&$now): int {
+            return $now;
+        });
+
+        $first = $messenger->receive('ws:p1', 'p1', null, self::frame('a', clientId: 'x1'));
+        $now += 86_401;
+        $later = $messenger->receive('ws:p1', 'p1', null, self::frame('a', clientId: 'x1'));
+
+        self::assertInstanceOf(IncomingMessage::class, $first);
+        self::assertInstanceOf(IncomingMessage::class, $later, 'a day later the same number is a new message');
+    }
+
+    public function testRememberedClientIdsAreBounded(): void
+    {
+        $messenger = new WebsocketMessenger();
+        for ($i = 0; $i <= WebsocketMessenger::REPEATS_MAX; $i++) {
+            $messenger->receive('ws:p1', 'p1', null, self::frame('a', clientId: 'n' . $i));
+        }
+
+        self::assertInstanceOf(IncomingMessage::class, $messenger->receive('ws:p1', 'p1', null, self::frame('a', clientId: 'n0')), 'the oldest is forgotten');
+        self::assertInstanceOf(DuplicateMessage::class, $messenger->receive('ws:p1', 'p1', null, self::frame('a', clientId: 'n' . WebsocketMessenger::REPEATS_MAX)));
+    }
+
+    public function testBadChatOrClientIdIsRefused(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $frames = [
+            '{"type":"message","text":"x","chat":5}',
+            '{"type":"message","text":"x","chat":"tg:100"}',
+            '{"type":"message","text":"x","chat":"ws:a b"}',
+            '{"type":"message","text":"x","client_id":"a b"}',
+            '{"type":"message","text":"x","client_id":7}',
+            json_encode(['type' => 'message', 'text' => 'x', 'client_id' => \str_repeat('a', 65)], JSON_THROW_ON_ERROR),
+        ];
+        $refused = 0;
+        foreach ($frames as $frame) {
+            try {
+                $messenger->receive('ws:p1', 'p1', null, $frame);
+                self::fail($frame);
+            } catch (\InvalidArgumentException) {
+                $refused++;
+            }
+        }
+        self::assertSame(\count($frames), $refused);
+        self::assertInstanceOf(IncomingMessage::class, $messenger->receive('ws:p1', 'p1', null, self::frame('x', clientId: \str_repeat('a', 64))));
+    }
+
+    public function testKindComesFromTheResolver(): void
+    {
+        [$messenger] = self::sharedChat();
+        $messenger->useKinds(static fn(string $chatId): ChatType => $chatId === 'ws:c7' ? ChatType::Group : ChatType::Private);
+
+        self::assertSame(ChatType::Group, $messenger->kindOf('ws:c7'));
+        self::assertSame(ChatType::Private, $messenger->kindOf('ws:p1'));
+        $shared = $messenger->receive('ws:p1', 'p1', null, self::frame('a', 'ws:c7'));
+        self::assertInstanceOf(IncomingMessage::class, $shared);
+        self::assertFalse($shared->isPrivateChat);
+        self::assertSame(ChatType::Group, $shared->chatKind);
+        $press = $messenger->receive('ws:p1', 'p1', null, '{"type":"callback","data":"x","chat":"ws:c7"}');
+        self::assertInstanceOf(IncomingCallback::class, $press);
+        self::assertSame('ws:c7', $press->chatId);
+    }
+
+    public function testSinceReplaysMissedFrames(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $client = self::connection();
+        $messenger->attach('ws:p1', $client);
+        $messenger->send(new OutgoingMessage('ws:p1', 'один'));
+        $messenger->send(new OutgoingMessage('ws:p1', 'два'));
+        $messenger->send(new OutgoingMessage('ws:p1', 'три'));
+
+        $missed = $messenger->since('ws:p1', 1, $messenger->epoch());
+
+        self::assertNotNull($missed);
+        self::assertSame(['два', 'три'], array_column($missed, 'text'));
+        self::assertSame([2, 3], array_column($missed, 'seq'));
+        self::assertSame($client->frames[1], $missed[0], 'the same frame as was sent');
+        self::assertNull($messenger->since('ws:p1', 1, 'another epoch'), 'a restart needs a snapshot');
+    }
+
+    public function testRecorderSeesEveryChatFrameEvenWhenNobodyIsConnected(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $recorded = [];
+        $messenger->useRecorder(static function (string $chatId, array $frame) use (&$recorded): void {
+            $recorded[] = [$chatId, $frame];
+        });
+
+        $messenger->send(new OutgoingMessage('ws:p1', 'один'));
+        $messenger->delete('ws:p1', 'm1');
+
+        self::assertCount(2, $recorded);
+        self::assertSame('ws:p1', $recorded[0][0]);
+        self::assertSame('один', $recorded[0][1]['text']);
+        self::assertSame(1, $recorded[0][1]['seq']);
+        self::assertSame(['type' => 'delete', 'id' => 'm1', 'chat' => 'ws:p1', 'seq' => 2], $recorded[1][1]);
     }
 }

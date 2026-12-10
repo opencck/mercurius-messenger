@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mercurius\Messenger\Websocket;
 
+use Closure;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use JsonException;
@@ -11,6 +12,7 @@ use Mercurius\Messenger\Attachment;
 use Mercurius\Messenger\AttachmentKind;
 use Mercurius\Messenger\Button;
 use Mercurius\Messenger\Capabilities;
+use Mercurius\Messenger\ChatType;
 use Mercurius\Messenger\Messenger;
 use Mercurius\Messenger\ContactMessenger;
 use Mercurius\Messenger\Formatting;
@@ -23,13 +25,23 @@ use Mercurius\Messenger\OutgoingMessage;
 use Mercurius\Messenger\SendResult;
 
 /**
- * A channel of JSON frames over WebSocket: one private chat per client (`ws:<name>`), frames both ways. The
- * application authenticates the client, attaches its connection to the chat and passes the frames it receives to
- * `receive()`. What is sent while no client of the chat is connected waits in a bounded outbox.
+ * A channel of JSON frames over WebSocket, frames both ways. Every member has a personal chat (`ws:p<n>`); the
+ * application authenticates the client, attaches its connection under that address and passes the frames it
+ * receives to `receive()`. A member may also write in app chats (`ws:c<n>`, private or shared): the audience
+ * resolver tells which personal addresses a frame of such a chat goes to. What is sent while nobody is connected
+ * under an address waits in a bounded outbox of that address.
+ *
+ * Every frame of a chat carries `chat` and `seq` (its number in the chat) and is kept in an `EventRing`, so a client
+ * that reconnects asks `since()` for what it missed. The receipt `ack` is not a chat event: it goes only to the
+ * sender's own connections, and a repeated `client_id` gets the first receipt again instead of a second message.
  *
  * To the client: `message` (id, text, parse_mode, buttons, reply_to), `edit`, `delete`, `answer` (to a press),
- * `file`, `location`, `contact`, `poll`, `typing`, `ack` (the id of the client's message).
- * From the client: `message` (text, reply_to, files: [{name, mime, content_base64}]) and `callback` (data, message_id).
+ * `file`, `location`, `contact`, `poll`, `typing`, `ack` (the id of the client's message, `chat`, `clientId`).
+ * From the client: `message` (chat, client_id, text, reply_to, files: [{name, mime, content_base64}]) and `callback`
+ * (chat, data, message_id); without `chat` the frame belongs to the personal chat.
+ *
+ * spec: brief/client-app.md#чаты-клиентского-приложения
+ * spec: brief/client-app.md#досылка-и-квитанции
  */
 final class WebsocketMessenger implements Messenger, PollMessenger, ContactMessenger, LocationMessenger, \Mercurius\Messenger\ChatTypes
 {
@@ -50,12 +62,82 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     /** @var array<string, string> the chat of a press, by its id */
     private array $presses = [];
     private int $next = 1;
+    /** @var array<string, array{ack: string, at: int}> receipts by chat, sender and client_id, the oldest first */
+    private array $repeats = [];
+    private readonly EventRing $ring;
+    /** @var Closure(): int */
+    private readonly Closure $clock;
+    /** @var (Closure(string): ?list<string>)|null */
+    private ?Closure $audience = null;
+    /** @var (Closure(string): ChatType)|null */
+    private ?Closure $kinds = null;
+    /** @var (Closure(string, array<string, mixed>): void)|null */
+    private ?Closure $recorder = null;
 
+    /** how many client_ids are remembered for repeats, and for how long (seconds) */
+    public const REPEATS_MAX = 10_000;
+    public const REPEAT_TTL = 86_400;
+    /** a chat address or a client_id from a client: short and plain */
+    private const CHAT_PATTERN = '/^ws:[A-Za-z0-9_-]{1,64}$/D';
+    private const CLIENT_ID_PATTERN = '/^[A-Za-z0-9_-]{1,64}$/D';
+    private const PERSONAL_PATTERN = '/^ws:p\d+$/D';
+
+    /**
+     * @param (Closure(): int)|null $clock the time in seconds, for forgetting old client_ids
+     */
     public function __construct(
         private readonly int $outboxMax = 200,
         /** bytes of incoming files kept for download, the oldest forgotten first */
         private readonly int $filesMax = 64_000_000,
+        ?EventRing $ring = null,
+        ?Closure $clock = null,
     ) {
+        $this->ring = $ring ?? new EventRing();
+        $this->clock = $clock ?? static fn(): int => time();
+    }
+
+    /**
+     * Who gets the frames of a chat nobody is attached to by its address: the personal addresses of its members, or
+     * null for a chat the application does not know (nothing is delivered then).
+     *
+     * @param Closure(string): ?list<string> $audience
+     */
+    public function useAudience(Closure $audience): void
+    {
+        $this->audience = $audience;
+    }
+
+    /** @param Closure(string): ChatType $kinds whether a chat is private or shared */
+    public function useKinds(Closure $kinds): void
+    {
+        $this->kinds = $kinds;
+    }
+
+    /**
+     * Called once for every frame of a chat, with its `chat` and `seq`, whether anyone is connected or not, so the
+     * application can keep a history. Receipts are not passed.
+     *
+     * @param Closure(string, array<string, mixed>): void $recorder
+     */
+    public function useRecorder(Closure $recorder): void
+    {
+        $this->recorder = $recorder;
+    }
+
+    /** The epoch of the event numbers: another one means the server restarted and the client needs a snapshot. */
+    public function epoch(): string
+    {
+        return $this->ring->epoch();
+    }
+
+    /**
+     * The frames of a chat after `$seq`; null when they are gone or the epoch changed and the client needs a snapshot.
+     *
+     * @return list<array<string, mixed>>|null
+     */
+    public function since(string $chatId, int $seq, string $epoch): ?array
+    {
+        return $this->ring->since($chatId, $seq, $epoch);
     }
 
     /** Attaches a client to its chat and hands it what waited; the key detaches it. */
@@ -80,11 +162,12 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     }
 
     /**
-     * A frame of a client: a message or a press of a button.
+     * A frame of a client: a message or a press of a button. `$chatId` is the sender's personal chat; a frame with
+     * `chat` belongs to that app chat instead — whether the sender may write there is the caller's check.
      *
      * @throws InvalidArgumentException when the frame is not one of them
      */
-    public function receive(string $chatId, string $userId, ?string $displayName, string $frame): IncomingMessage|IncomingCallback
+    public function receive(string $chatId, string $userId, ?string $displayName, string $frame): IncomingMessage|IncomingCallback|DuplicateMessage
     {
         try {
             $data = json_decode($frame, true, 16, JSON_THROW_ON_ERROR);
@@ -93,6 +176,13 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         }
         if (!\is_array($data)) {
             throw new InvalidArgumentException('a frame is an object');
+        }
+        if (\array_key_exists('chat', $data)) {
+            $chat = $data['chat'];
+            if (!\is_string($chat) || preg_match(self::CHAT_PATTERN, $chat) !== 1) {
+                throw new InvalidArgumentException('chat: ws:<id>');
+            }
+            $chatId = $chat;
         }
         $type = $data['type'] ?? null;
         if ($type === 'callback') {
@@ -109,6 +199,23 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         }
         if ($type !== 'message') {
             throw new InvalidArgumentException('type: message or callback');
+        }
+        $clientId = null;
+        if (\array_key_exists('client_id', $data)) {
+            $clientId = self::str($data, 'client_id');
+            if ($clientId === null || preg_match(self::CLIENT_ID_PATTERN, $clientId) !== 1) {
+                throw new InvalidArgumentException('client_id: up to 64 of A-Z a-z 0-9 _ -');
+            }
+        }
+        $sender = self::PREFIX . $userId;
+        // spec: brief/client-app.md#досылка-и-квитанции — the key is the chat, the member and the client's number
+        $repeatKey = $clientId === null ? null : $chatId . "\0" . $userId . "\0" . $clientId;
+        if ($repeatKey !== null) {
+            $seen = $this->repeats[$repeatKey] ?? null;
+            if ($seen !== null && ($this->clock)() - $seen['at'] <= self::REPEAT_TTL) {
+                $this->sendAck($sender, $chatId, $seen['ack'], $clientId);
+                return new DuplicateMessage($chatId, $seen['ack']);
+            }
         }
         $text = $data['text'] ?? '';
         if (!\is_string($text) || mb_strlen($text) > self::TEXT_MAX) {
@@ -131,7 +238,11 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         }
         $replyTo = self::str($data, 'reply_to');
         $id = 'c' . $this->next++;
-        $this->deliver($chatId, ['type' => 'ack', 'id' => $id], false);
+        if ($repeatKey !== null) {
+            $this->remember($repeatKey, $id);
+        }
+        $this->sendAck($sender, $chatId, $id, $clientId);
+        $kind = $this->kindOf($chatId);
         return new IncomingMessage(
             self::NAME,
             $chatId,
@@ -141,11 +252,42 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
             $text,
             $id,
             $replyTo,
-            true,
+            $kind === ChatType::Private,
             new DateTimeImmutable(),
             self::PREFIX . $id . ':' . bin2hex(random_bytes(4)),
             attachments: $attachments,
+            chatKind: $kind,
         );
+    }
+
+    /**
+     * The receipt goes only to the sender's own connections: another member of a shared chat never sees it.
+     *
+     * ref: references/hermes-agent/tui_gateway/contracts/canonical.py@e96221f:L33-L42 (AdmissionStatus) — a receipt
+     * of an admitted prompt the client can ask for again; ours carries only the message id and the client's number.
+     */
+    private function sendAck(string $sender, string $chatId, string $id, ?string $clientId): void
+    {
+        $frame = ['type' => 'ack', 'id' => $id, 'chat' => $chatId];
+        if ($clientId !== null) {
+            $frame['clientId'] = $clientId;
+        }
+        $this->sendTo($sender, $this->encode($frame), false);
+    }
+
+    /** Remembers a receipt; entries older than a day and those over the limit are forgotten, the oldest first. */
+    private function remember(string $key, string $ack): void
+    {
+        $now = ($this->clock)();
+        while (($old = array_key_first($this->repeats)) !== null && $now - $this->repeats[$old]['at'] > self::REPEAT_TTL) {
+            unset($this->repeats[$old]);
+        }
+        unset($this->repeats[$key]);
+        $this->repeats[$key] = ['ack' => $ack, 'at' => $now];
+        $over = \count($this->repeats) - self::REPEATS_MAX;
+        if ($over > 0) {
+            $this->repeats = \array_slice($this->repeats, $over, null, true);
+        }
     }
 
     public function name(): string
@@ -248,10 +390,10 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         $this->deliver($chatId, ['type' => 'typing'], false);
     }
 
-    /** Every chat of the WebSocket API is the private chat of one client. */
-    public function kindOf(string $chatId): \Mercurius\Messenger\ChatType
+    /** What the kinds resolver says; without one every chat is the private chat of one client. */
+    public function kindOf(string $chatId): ChatType
     {
-        return \Mercurius\Messenger\ChatType::Private;
+        return $this->kinds === null ? ChatType::Private : ($this->kinds)($chatId);
     }
 
     public function capabilities(): Capabilities
@@ -306,27 +448,68 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     }
 
     /**
+     * A frame of a chat: numbered, kept in the ring, passed to the recorder and sent to every address of the chat.
+     *
      * @param array<string, mixed> $frame
      * @param bool $keep whether the frame waits for a client when none is connected
+     * @throws JsonException when the frame cannot be encoded; nothing is numbered or kept then
      */
     private function deliver(string $chatId, array $frame, bool $keep = true): void
     {
-        $text = json_encode($frame, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        $addresses = $this->addresses($chatId);
+        if ($addresses === null) {
+            return;
+        }
+        // Encoded with the number it is about to get before it is numbered: a frame that cannot be encoded throws
+        // here and is neither stored in the ring nor recorded.
+        $text = $this->encode($frame + ['chat' => $chatId, 'seq' => $this->ring->last($chatId) + 1]);
+        $numbered = $this->ring->push($chatId, $frame);
+        if ($this->recorder !== null) {
+            ($this->recorder)($chatId, $numbered);
+        }
+        foreach ($addresses as $address) {
+            $this->sendTo($address, $text, $keep);
+        }
+    }
+
+    /**
+     * The addresses a frame of the chat goes to; null for an app chat the application does not know.
+     *
+     * @return list<string>|null
+     */
+    private function addresses(string $chatId): ?array
+    {
+        if ($this->audience === null || isset($this->connections[$chatId]) || preg_match(self::PERSONAL_PATTERN, $chatId) === 1) {
+            return [$chatId];
+        }
+        $members = ($this->audience)($chatId);
+        return $members === null ? null : array_values(array_unique($members));
+    }
+
+    /** Sends to the connections attached under one address; with `$keep` the frame waits when there are none. */
+    private function sendTo(string $address, string $text, bool $keep): void
+    {
         $sent = false;
-        foreach ($this->connections[$chatId] ?? [] as $key => $connection) {
+        foreach ($this->connections[$address] ?? [] as $key => $connection) {
             if ($connection->send($text)) {
                 $sent = true;
             } else {
-                $this->detach($chatId, $key);
+                $this->detach($address, $key);
             }
         }
         if ($sent || !$keep) {
             return;
         }
-        $this->outbox[$chatId][] = $text;
-        if (\count($this->outbox[$chatId]) > $this->outboxMax) {
-            array_shift($this->outbox[$chatId]);
+        $this->outbox[$address][] = $text;
+        if (\count($this->outbox[$address]) > $this->outboxMax) {
+            array_shift($this->outbox[$address]);
         }
+    }
+
+    /** @param array<string, mixed> $frame */
+    private function encode(array $frame): string
+    {
+        return json_encode($frame, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
     /**
