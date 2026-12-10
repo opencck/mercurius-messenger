@@ -52,7 +52,7 @@ use Mercurius\Messenger\SendResult;
  *
  * spec: brief/client-app.md#чаты-клиентского-приложения
  * spec: brief/client-app.md#досылка-и-квитанции
- * spec: brief/client-app.md#протокол-клиентского-приложения
+ * spec: brief/client-app.md#устройство-протокола
  * spec: brief/client-app.md#файлы-клиентского-приложения
  */
 final class WebsocketMessenger implements Messenger, PollMessenger, ContactMessenger, LocationMessenger, \Mercurius\Messenger\ChatTypes, AnswerStreamMessenger, SessionStatusMessenger
@@ -638,7 +638,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
      * A message of a member the application accepted becomes an event of its chat: the other members and the sender's
      * other devices see the question as they see the answer. The client_id stays in the sender's receipt.
      *
-     * spec: brief/client-app.md#протокол-клиентского-приложения
+     * spec: brief/client-app.md#устройство-протокола
      */
     public function published(IncomingMessage $message, int $memberId): void
     {

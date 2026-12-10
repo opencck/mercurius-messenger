@@ -497,7 +497,7 @@ final class WebsocketMessengerTest extends TestCase
         self::assertNotSame($first->messageId, $second->messageId);
     }
 
-    /** spec: brief/client-app.md#протокол-клиентского-приложения — the question is seen live by the chat, like the answer */
+    /** spec: brief/client-app.md#устройство-протокола — the question is seen live by the chat, like the answer */
     public function testAMemberMessageIsAChatEventWithoutTheClientId(): void
     {
         [$messenger, $p1, $p2, $p3] = self::sharedChat();
