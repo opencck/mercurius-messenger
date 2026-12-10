@@ -631,7 +631,7 @@ final class WebsocketMessengerTest extends TestCase
         self::assertInstanceOf(IncomingMessage::class, $messenger->receive('ws:p1', 'p1', null, self::withUpload($kept)));
     }
 
-    /** spec: brief/client-app.md#чаты-клиентского-приложения — an event of a place goes to the members on line, numbered */
+    /** spec: brief/client-app.md#места-мессенджеров-в-клиентском-приложении — an event of a place goes to the members on line, numbered */
     public function testAnEventOfAPlaceIsNumberedKeptAndSentOnlyToConnectedReaders(): void
     {
         $messenger = new WebsocketMessenger();
@@ -658,7 +658,7 @@ final class WebsocketMessengerTest extends TestCase
         self::assertSame([], $late->frames);
     }
 
-    /** spec: brief/client-app.md#чаты-клиентского-приложения — an upload sent into a place is taken once, by its own client */
+    /** spec: brief/client-app.md#места-мессенджеров-в-клиентском-приложении — an upload sent into a place is taken once, by its own client */
     public function testAnUploadIsTakenOnceByItsOwnClient(): void
     {
         $messenger = new WebsocketMessenger();

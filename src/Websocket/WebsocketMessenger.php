@@ -593,7 +593,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
      * application sends them elsewhere (into a place of another messenger). Null — unknown, used, expired or another
      * client's.
      *
-     * spec: brief/client-app.md#чаты-клиентского-приложения
+     * spec: brief/client-app.md#места-мессенджеров-в-клиентском-приложении
      *
      * @return array{name: string, mime: ?string, bytes: string}|null
      */
@@ -766,7 +766,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
      * the addresses the audience resolver gives that are connected now — it does not wait in an outbox: a client that
      * comes later asks `since()` or reads the history.
      *
-     * spec: brief/client-app.md#чаты-клиентского-приложения
+     * spec: brief/client-app.md#места-мессенджеров-в-клиентском-приложении
      *
      * @param array<string, mixed> $frame
      * @throws JsonException when the frame cannot be encoded; nothing is numbered or kept then
