@@ -519,7 +519,7 @@ final class WebsocketMessengerTest extends TestCase
     public function testAnUploadedFileGoesWithAMessageOnce(): void
     {
         $messenger = new WebsocketMessenger();
-        $id = $messenger->keepUpload('../../отчёт.pdf', 'application/pdf', '%PDF-1');
+        $id = $messenger->keepUpload('p1', '../../отчёт.pdf', 'application/pdf', '%PDF-1');
 
         $message = $messenger->receive('ws:p1', 'p1', 'Рома', json_encode(['type' => 'message', 'text' => '', 'files' => [['file_id' => $id]]], JSON_THROW_ON_ERROR));
 
@@ -545,7 +545,7 @@ final class WebsocketMessengerTest extends TestCase
         $messenger = new WebsocketMessenger(clock: static function () use (&$now): int {
             return $now;
         });
-        $id = $messenger->keepUpload('a.txt', null, 'hello');
+        $id = $messenger->keepUpload('p1', 'a.txt', null, 'hello');
         $now += WebsocketMessenger::UPLOAD_TTL + 1;
 
         $this->expectException(\InvalidArgumentException::class);
@@ -555,7 +555,7 @@ final class WebsocketMessengerTest extends TestCase
     public function testFilesOfAPublishedMessageCarryTheirIds(): void
     {
         [$messenger, , $p2] = self::sharedChat();
-        $id = $messenger->keepUpload('a.png', 'image/png', 'PNG');
+        $id = $messenger->keepUpload('p1', 'a.png', 'image/png', 'PNG');
         $incoming = $messenger->receive('ws:p1', 'p1', 'Рома', json_encode(['type' => 'message', 'chat' => 'ws:c7', 'files' => [['file_id' => $id], ['name' => 'b.txt', 'content_base64' => base64_encode('b')]]], JSON_THROW_ON_ERROR));
         self::assertInstanceOf(IncomingMessage::class, $incoming);
 
@@ -567,5 +567,67 @@ final class WebsocketMessengerTest extends TestCase
             ['name' => 'b.txt', 'mime' => null, 'size' => 1, 'file' => $second],
         ], end($p2->frames)['files'] ?? null);
         self::assertStringStartsWith('ws:f', $second);
+    }
+
+    private static function withUpload(string $id): string
+    {
+        return json_encode(['type' => 'message', 'files' => [['file_id' => $id]]], JSON_THROW_ON_ERROR);
+    }
+
+    /** spec: brief/client-app.md#файлы-клиентского-приложения — an upload is its owner's: its id is guessable */
+    public function testAnUploadOfAnotherClientIsRefusedAndStaysItsOwners(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $id = $messenger->keepUpload('p1', 'a.txt', null, 'mine');
+
+        try {
+            $messenger->receive('ws:p2', 'p2', 'Чужой', self::withUpload($id));
+            self::fail('another client named the upload');
+        } catch (\InvalidArgumentException) {
+        }
+        $own = $messenger->receive('ws:p1', 'p1', 'Рома', self::withUpload($id));
+        self::assertInstanceOf(IncomingMessage::class, $own);
+        self::assertSame('mine', $messenger->download($id, 100), 'the agent reads a used upload');
+    }
+
+    public function testOneBadFileOfAMessageLeavesTheOtherUploadsUsable(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $first = $messenger->keepUpload('p1', 'a.txt', null, 'a');
+        $second = $messenger->keepUpload('p1', 'b.txt', null, 'b');
+
+        try {
+            $messenger->receive('ws:p1', 'p1', null, json_encode(['type' => 'message', 'files' => [['file_id' => $first], ['file_id' => 'ws:nope'], ['file_id' => $second]]], JSON_THROW_ON_ERROR));
+            self::fail('a bad id is refused');
+        } catch (\InvalidArgumentException) {
+        }
+        try {
+            $messenger->receive('ws:p1', 'p1', null, json_encode(['type' => 'message', 'files' => [['file_id' => $first], ['file_id' => $first]]], JSON_THROW_ON_ERROR));
+            self::fail('one upload named twice is refused');
+        } catch (\InvalidArgumentException) {
+        }
+        $message = $messenger->receive('ws:p1', 'p1', null, json_encode(['type' => 'message', 'files' => [['file_id' => $first], ['file_id' => $second]]], JSON_THROW_ON_ERROR));
+        self::assertInstanceOf(IncomingMessage::class, $message);
+        self::assertCount(2, $message->attachments);
+    }
+
+    public function testUploadsHaveTheirOwnBudgetsPerClientAndInAll(): void
+    {
+        $messenger = new WebsocketMessenger(filesMax: 4, uploadsMax: 30, uploadsPerUser: 20);
+        $kept = $messenger->keepUpload('p1', 'a', null, str_repeat('a', 15));
+        try {
+            $messenger->keepUpload('p1', 'b', null, str_repeat('b', 6));
+            self::fail('past the budget of the client');
+        } catch (\OverflowException) {
+        }
+        $messenger->keepUpload('p2', 'c', null, str_repeat('c', 15));
+        try {
+            $messenger->keepUpload('p3', 'd', null, str_repeat('d', 1));
+            self::fail('past the budget of all uploads');
+        } catch (\OverflowException) {
+        }
+        // inline files have their own small store: they never push an upload out
+        $messenger->receive('ws:p1', 'p1', null, json_encode(['type' => 'message', 'files' => [['name' => 'x', 'content_base64' => base64_encode('12345678')]]], JSON_THROW_ON_ERROR));
+        self::assertInstanceOf(IncomingMessage::class, $messenger->receive('ws:p1', 'p1', null, self::withUpload($kept)));
     }
 }

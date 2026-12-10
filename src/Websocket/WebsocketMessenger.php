@@ -71,8 +71,12 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     /** @var array<string, string> files the clients sent, by id, the oldest first */
     private array $files = [];
     private int $fileBytes = 0;
-    /** @var array<string, array{name: string, mime: ?string, at: int}> files that came apart from a message, not yet named in one */
+    /**
+     * @var array<string, array{user: string, name: string, mime: ?string, at: int, bytes: string, used: bool}> files that
+     *      came apart from a message, by id, the oldest first: waiting to be named in one, or named and kept for the agent
+     */
     private array $uploads = [];
+    private int $uploadBytes = 0;
     /** @var array<string, array{chat: string, sender: string}> the chat of a press and the presser's address, by its id */
     private array $presses = [];
     private int $next = 1;
@@ -97,9 +101,11 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     public const REPEAT_TTL = 86_400;
     /** streams open at once; the oldest is forgotten past it */
     public const STREAMS_MAX = 100;
-    /** how long a file that came apart waits for its message (seconds), and how many wait at once */
+    /** how long a file that came apart waits for its message (seconds), and how many are kept at once */
     public const UPLOAD_TTL = 300;
     public const UPLOADS_MAX = 1000;
+    /** how long such a file is kept once a message named it, for the agent to read (seconds) */
+    public const UPLOAD_KEPT = 900;
     /** a chat address or a client_id from a client: short and plain */
     private const CHAT_PATTERN = '/^ws:[A-Za-z0-9_-]{1,64}$/D';
     private const CLIENT_ID_PATTERN = '/^[A-Za-z0-9_-]{1,64}$/D';
@@ -114,6 +120,9 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         private readonly int $filesMax = 64_000_000,
         ?EventRing $ring = null,
         ?Closure $clock = null,
+        /** bytes of all files that came apart, and of those of one client: their own store, apart from inline files */
+        private readonly int $uploadsMax = 512_000_000,
+        private readonly int $uploadsPerUser = 200_000_000,
     ) {
         $this->ring = $ring ?? new EventRing();
         $this->clock = $clock ?? static fn(): int => time();
@@ -257,18 +266,20 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         if (!\is_string($text) || mb_strlen($text) > self::TEXT_MAX) {
             throw new InvalidArgumentException('message: text');
         }
-        $attachments = [];
         $files = $data['files'] ?? [];
         if (!\is_array($files) || \count($files) > 10) {
             throw new InvalidArgumentException('message: files, at most 10');
         }
+        // every file is checked before any is taken: a refused message leaves the uploads it named usable
+        $checked = [];
         foreach (array_keys($files) as $index) {
             $file = $files[$index];
             if (!\is_array($file)) {
                 throw new InvalidArgumentException('file: an object');
             }
-            $attachments[] = $this->keep($file);
+            $checked[] = $this->check($file, $userId, $checked);
         }
+        $attachments = array_map($this->keep(...), $checked);
         if ($text === '' && $attachments === []) {
             throw new InvalidArgumentException('message: text or files');
         }
@@ -405,7 +416,9 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
 
     public function download(string $fileId, int $maxBytes): ?string
     {
-        $bytes = $this->files[$fileId] ?? null;
+        // an upload is the agent's to read only once a message named it
+        $upload = $this->uploads[$fileId] ?? null;
+        $bytes = $this->files[$fileId] ?? ($upload !== null && $upload['used'] ? $upload['bytes'] : null);
         return $bytes === null || \strlen($bytes) > $maxBytes ? null : $bytes;
     }
 
@@ -542,40 +555,65 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     }
 
     /**
-     * A file that came apart from its message (the application takes it over HTTP): kept with the other files the
-     * clients sent, and named once in a message as `{"file_id": <id>}` within `UPLOAD_TTL`; after that, or once the
-     * bound of all files pushes it out, it is forgotten.
+     * A file that came apart from its message (the application takes it over HTTP), of one client: kept in its own
+     * store, apart from inline files, and named once in a message of that client as `{"file_id": <id>}` within
+     * `UPLOAD_TTL`; then kept `UPLOAD_KEPT` more for the agent to read. The ids are guessable, so another client naming
+     * it is refused. Every client has a budget of bytes and so has the store; past either the file is refused, nothing
+     * of another client is pushed out.
      *
      * spec: brief/client-app.md#файлы-клиентского-приложения
      * @throws InvalidArgumentException a file larger than a file of this channel
+     * @throws \OverflowException the budget of the client or of the store is spent
      */
-    public function keepUpload(string $name, ?string $mime, string $bytes): string
+    public function keepUpload(string $userId, string $name, ?string $mime, string $bytes): string
     {
-        if (\strlen($bytes) > self::UPLOAD_MAX) {
+        $size = \strlen($bytes);
+        if ($size > self::UPLOAD_MAX) {
             throw new InvalidArgumentException('file: too large');
         }
-        $now = ($this->clock)();
-        while (($old = array_key_first($this->uploads)) !== null && ($now - $this->uploads[$old]['at'] > self::UPLOAD_TTL || \count($this->uploads) >= self::UPLOADS_MAX)) {
-            $this->forgetFile($old);
-            unset($this->uploads[$old]);
+        $this->pruneUploads();
+        $own = 0;
+        foreach ($this->uploads as $upload) {
+            $own += $upload['user'] === $userId ? \strlen($upload['bytes']) : 0;
+        }
+        if ($own + $size > $this->uploadsPerUser || $this->uploadBytes + $size > $this->uploadsMax || \count($this->uploads) >= self::UPLOADS_MAX) {
+            throw new \OverflowException('uploads: over the budget');
         }
         $id = self::PREFIX . $this->newId('u');
-        $this->uploads[$id] = ['name' => self::fileName($name), 'mime' => $mime, 'at' => $now];
-        $this->store($id, $bytes);
+        $this->uploads[$id] = ['user' => $userId, 'name' => self::fileName($name), 'mime' => $mime, 'at' => ($this->clock)(), 'bytes' => $bytes, 'used' => false];
+        $this->uploadBytes += $size;
         return $id;
     }
 
-    /** @param array<array-key, mixed> $file */
-    private function keep(array $file): Attachment
+    /** Forgets uploads not named in time and named ones kept long enough. */
+    private function pruneUploads(): void
+    {
+        $now = ($this->clock)();
+        foreach ($this->uploads as $id => $upload) {
+            if ($now - $upload['at'] > ($upload['used'] ? self::UPLOAD_KEPT : self::UPLOAD_TTL)) {
+                $this->uploadBytes -= \strlen($upload['bytes']);
+                unset($this->uploads[$id]);
+            }
+        }
+    }
+
+    /**
+     * A file of a message, checked and not yet taken: an upload of this client by its id, or an inline file decoded.
+     *
+     * @param array<array-key, mixed> $file
+     * @param list<array{upload: ?string, name: string, mime: ?string, bytes: string}> $before the files checked before it
+     * @return array{upload: ?string, name: string, mime: ?string, bytes: string}
+     */
+    private function check(array $file, string $userId, array $before): array
     {
         if (\array_key_exists('file_id', $file)) {
             $id = self::str($file, 'file_id');
             $upload = $id === null ? null : ($this->uploads[$id] ?? null);
-            if ($id === null || $upload === null || !isset($this->files[$id]) || ($this->clock)() - $upload['at'] > self::UPLOAD_TTL) {
+            if ($id === null || $upload === null || $upload['used'] || $upload['user'] !== $userId
+                || ($this->clock)() - $upload['at'] > self::UPLOAD_TTL || \in_array($id, array_column($before, 'upload'), true)) {
                 throw new InvalidArgumentException('file_id: unknown or used');
             }
-            unset($this->uploads[$id]);
-            return new Attachment(self::kindOfMime($upload['mime']), $id, $upload['name'], $upload['mime'], \strlen($this->files[$id]));
+            return ['upload' => $id, 'name' => $upload['name'], 'mime' => $upload['mime'], 'bytes' => $upload['bytes']];
         }
         $given = self::str($file, 'name');
         $content = self::str($file, 'content_base64');
@@ -586,11 +624,22 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         if ($bytes === false) {
             throw new InvalidArgumentException('file: content_base64');
         }
-        $mime = self::str($file, 'mime');
-        // the id outlives this process in the history of the application, like the ids of messages
-        $id = self::PREFIX . $this->newId('f');
-        $this->store($id, $bytes);
-        return new Attachment(self::kindOfMime($mime), $id, self::fileName($given), $mime, \strlen($bytes));
+        return ['upload' => null, 'name' => self::fileName($given), 'mime' => self::str($file, 'mime'), 'bytes' => $bytes];
+    }
+
+    /** @param array{upload: ?string, name: string, mime: ?string, bytes: string} $file a file check() accepted */
+    private function keep(array $file): Attachment
+    {
+        $id = $file['upload'];
+        $upload = $id === null ? null : ($this->uploads[$id] ?? null);
+        if ($id !== null && $upload !== null) {
+            $this->uploads[$id] = ['used' => true, 'at' => ($this->clock)()] + $upload;
+        } else {
+            // the id outlives this process in the history of the application, like the ids of messages
+            $id = self::PREFIX . $this->newId('f');
+            $this->store($id, $file['bytes']);
+        }
+        return new Attachment(self::kindOfMime($file['mime']), $id, $file['name'], $file['mime'], \strlen($file['bytes']));
     }
 
     /** Keeps the bytes of a file; past the bound of all files the oldest are forgotten. */
