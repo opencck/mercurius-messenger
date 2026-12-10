@@ -1,0 +1,131 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mercurius\Messenger\Test\Unit\Websocket;
+
+use Mercurius\Messenger\SessionStatus;
+use Mercurius\Messenger\StepState;
+use Mercurius\Messenger\Test\Support\RecordingConnection;
+use Mercurius\Messenger\Websocket\WebsocketMessenger;
+use PHPUnit\Framework\TestCase;
+
+final class WebsocketStreamTest extends TestCase
+{
+    public function testStreamFramesInOrder(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $client = new RecordingConnection();
+        $messenger->attach('ws:p1', $client);
+
+        $id = $messenger->startStream('ws:p1', null, '');
+        self::assertNotNull($id);
+        self::assertTrue($messenger->appendStream('ws:p1', $id, 'a'));
+        self::assertTrue($messenger->appendStream('ws:p1', $id, 'b'));
+        self::assertTrue($messenger->streamStep('ws:p1', $id, 't1', 'Search', StepState::Running));
+        self::assertTrue($messenger->streamStep('ws:p1', $id, 't1', 'Search', StepState::Done));
+        self::assertTrue($messenger->stopStream('ws:p1', $id, 'ab'));
+
+        self::assertSame(
+            ['stream.start', 'stream.delta', 'stream.delta', 'stream.step', 'stream.step', 'stream.stop'],
+            array_column($client->frames, 'type'),
+        );
+        self::assertSame(array_fill(0, 6, $id), array_column($client->frames, 'stream'));
+        self::assertSame(['a', 'b'], [$client->frames[1]['text'], $client->frames[2]['text']]);
+        self::assertSame(['t1', 'Search', 'running'], [$client->frames[3]['step'], $client->frames[3]['title'], $client->frames[3]['state']]);
+        self::assertSame('done', $client->frames[4]['state']);
+        self::assertSame([1, 2, 3, 4, 5, 6], array_column($client->frames, 'seq'));
+        self::assertSame('ab', $client->frames[5]['text']);
+    }
+
+    public function testStopMakesAMessageInHistoryOrder(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $client = new RecordingConnection();
+        $messenger->attach('ws:p1', $client);
+        $recorded = [];
+        $messenger->useRecorder(static function (string $chat, array $frame) use (&$recorded): void {
+            $recorded[] = $frame;
+        });
+
+        $id = (string) $messenger->startStream('ws:p1', null, 'x');
+        self::assertTrue($messenger->stopStream('ws:p1', $id, 'xy'));
+        $next = $messenger->send(new \Mercurius\Messenger\OutgoingMessage('ws:p1', 'after'));
+
+        $stop = $client->frames[1];
+        self::assertSame('stream.stop', $stop['type']);
+        self::assertIsString($stop['message']);
+        self::assertNotSame('', $stop['message']);
+        self::assertNotSame($stop['message'], $next->messageId);
+        self::assertSame($stop, $recorded[1]);
+        self::assertSame(3, $client->frames[2]['seq']);
+        // a stopped stream takes no more frames
+        self::assertFalse($messenger->appendStream('ws:p1', $id, 'z'));
+        self::assertFalse($messenger->stopStream('ws:p1', $id));
+    }
+
+    public function testStopWithoutAFinalTextCarriesTheAccumulatedText(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $client = new RecordingConnection();
+        $messenger->attach('ws:p1', $client);
+
+        $id = (string) $messenger->startStream('ws:p1', null, 'ab');
+        $messenger->appendStream('ws:p1', $id, 'cd');
+        $messenger->stopStream('ws:p1', $id);
+
+        self::assertSame('abcd', $client->frames[2]['text']);
+    }
+
+    public function testStatusFrame(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $client = new RecordingConnection();
+        $messenger->attach('ws:p1', $client);
+
+        self::assertTrue($messenger->setStatus('ws:p1', null, SessionStatus::Working));
+        self::assertTrue($messenger->setStatus('ws:p1', null, SessionStatus::Idle));
+
+        self::assertSame(['type' => 'status', 'status' => 'working', 'chat' => 'ws:p1', 'seq' => 1], $client->frames[0]);
+        self::assertSame('idle', $client->frames[1]['status']);
+    }
+
+    public function testStreamToUnknownChatFails(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $messenger->useAudience(static fn(string $chat): ?array => null);
+
+        self::assertNull($messenger->startStream('ws:c9', null, 'x'));
+        self::assertFalse($messenger->setStatus('ws:c9', null, SessionStatus::Working));
+        self::assertFalse($messenger->appendStream('ws:c9', 's1', 'x'));
+    }
+
+    public function testStreamGoesToEveryMemberOfASharedChat(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $one = new RecordingConnection();
+        $two = new RecordingConnection();
+        $messenger->attach('ws:p1', $one);
+        $messenger->attach('ws:p2', $two);
+        $messenger->useAudience(static fn(string $chat): ?array => $chat === 'ws:c7' ? ['ws:p1', 'ws:p2'] : null);
+
+        $id = (string) $messenger->startStream('ws:c7', null, 'hi');
+
+        self::assertSame($id, $one->frames[0]['stream']);
+        self::assertSame($id, $two->frames[0]['stream']);
+        self::assertSame('ws:c7', $two->frames[0]['chat']);
+    }
+
+    public function testTheStreamsAreBounded(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $messenger->attach('ws:p1', new RecordingConnection());
+
+        $first = (string) $messenger->startStream('ws:p1', null, '');
+        for ($i = 0; $i < WebsocketMessenger::STREAMS_MAX; $i++) {
+            $messenger->startStream('ws:p1', null, '');
+        }
+
+        self::assertFalse($messenger->appendStream('ws:p1', $first, 'x'));
+    }
+}

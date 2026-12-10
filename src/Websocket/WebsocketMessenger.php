@@ -13,7 +13,11 @@ use Mercurius\Messenger\AttachmentKind;
 use Mercurius\Messenger\Button;
 use Mercurius\Messenger\Capabilities;
 use Mercurius\Messenger\ChatType;
+use Mercurius\Messenger\AnswerStreamMessenger;
 use Mercurius\Messenger\Messenger;
+use Mercurius\Messenger\SessionStatus;
+use Mercurius\Messenger\SessionStatusMessenger;
+use Mercurius\Messenger\StepState;
 use Mercurius\Messenger\ContactMessenger;
 use Mercurius\Messenger\Formatting;
 use Mercurius\Messenger\LocationMessenger;
@@ -38,14 +42,18 @@ use Mercurius\Messenger\SendResult;
  * instead of a second message.
  *
  * To the client: `message` (id, text, parse_mode, buttons, reply_to), `edit`, `delete`, `answer` (to a press),
- * `file`, `location`, `contact`, `poll`, `typing`, `ack` (the id of the client's message, `chat`, `clientId`).
+ * `file`, `location`, `contact`, `poll`, `typing`, `ack` (the id of the client's message, `chat`, `clientId`), and
+ * the answer as it is written: `stream.start` / `stream.delta` (stream, text), `stream.step` (stream, step, title,
+ * state), `stream.stop` (stream, text, message — the id of the message the stream became) and `status` (working or
+ * idle). They are chat events like the others: numbered, kept in the ring and recorded.
  * From the client: `message` (chat, client_id, text, reply_to, files: [{name, mime, content_base64}]) and `callback`
  * (chat, data, message_id); without `chat` the frame belongs to the personal chat.
  *
  * spec: brief/client-app.md#чаты-клиентского-приложения
  * spec: brief/client-app.md#досылка-и-квитанции
+ * spec: brief/client-app.md#протокол-клиентского-приложения
  */
-final class WebsocketMessenger implements Messenger, PollMessenger, ContactMessenger, LocationMessenger, \Mercurius\Messenger\ChatTypes
+final class WebsocketMessenger implements Messenger, PollMessenger, ContactMessenger, LocationMessenger, \Mercurius\Messenger\ChatTypes, AnswerStreamMessenger, SessionStatusMessenger
 {
     public const NAME = 'ws';
     /** chats of this channel start with it, so a router can tell them from others */
@@ -64,6 +72,8 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     /** @var array<string, array{chat: string, sender: string}> the chat of a press and the presser's address, by its id */
     private array $presses = [];
     private int $next = 1;
+    /** @var array<string, array{chat: string, text: string}> open streams by id: their chat and the text so far */
+    private array $streams = [];
     /** @var array<string, array{ack: string, at: int}> receipts by chat, sender and client_id, the oldest first */
     private array $repeats = [];
     private readonly EventRing $ring;
@@ -79,6 +89,8 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     /** how many client_ids are remembered for repeats, and for how long (seconds) */
     public const REPEATS_MAX = 10_000;
     public const REPEAT_TTL = 86_400;
+    /** streams open at once; the oldest is forgotten past it */
+    public const STREAMS_MAX = 100;
     /** a chat address or a client_id from a client: short and plain */
     private const CHAT_PATTERN = '/^ws:[A-Za-z0-9_-]{1,64}$/D';
     private const CLIENT_ID_PATTERN = '/^[A-Za-z0-9_-]{1,64}$/D';
@@ -388,6 +400,83 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         $id = 'm' . $this->next++;
         $this->deliver($chatId, ['type' => 'poll', 'id' => $id, 'question' => $question, 'options' => $options, 'multiple' => $multiple]);
         return SendResult::ok($id);
+    }
+
+    /**
+     * The state of the agent in a conversation, as a chat event; false for a chat the application does not know.
+     *
+     * ref: references/hermes-agent/tui_gateway/contracts/events.py@e96221f:L135-L305 (message.start, message.delta,
+     * message.complete) — the answer as start, deltas and a final event; ours keeps the stream id and takes the steps
+     * of a run into the same stream. Coalescing of deltas is the device's, not done here.
+     */
+    public function setStatus(string $chatId, ?string $threadId, SessionStatus $status): bool
+    {
+        return $this->emit($chatId, ['type' => 'status', 'status' => $status->value]);
+    }
+
+    /**
+     * ref: packages/messenger-slack/src/SlackMessenger.php (startStream, appendStream, streamStep, stopStream) — the
+     * same order of calls: start with the first text, appends, steps by id, stop with the final text; a stream of an
+     * unknown chat is not started and the caller falls back to messages.
+     */
+    public function startStream(string $chatId, ?string $threadId, string $text): ?string
+    {
+        if ($this->addresses($chatId) === null) {
+            return null;
+        }
+        $id = 'st' . $this->next++;
+        $oldest = array_key_first($this->streams);
+        if ($oldest !== null && \count($this->streams) >= self::STREAMS_MAX) {
+            unset($this->streams[$oldest]);
+        }
+        $this->streams[$id] = ['chat' => $chatId, 'text' => mb_substr($text, 0, self::TEXT_MAX)];
+        $this->emit($chatId, ['type' => 'stream.start', 'stream' => $id, 'text' => $text]);
+        return $id;
+    }
+
+    public function appendStream(string $chatId, string $streamId, string $delta): bool
+    {
+        if (!$this->open($chatId, $streamId)) {
+            return false;
+        }
+        $this->streams[$streamId]['text'] = mb_substr($this->streams[$streamId]['text'] . $delta, 0, self::TEXT_MAX);
+        return $this->emit($chatId, ['type' => 'stream.delta', 'stream' => $streamId, 'text' => $delta]);
+    }
+
+    public function streamStep(string $chatId, string $streamId, string $stepId, string $title, StepState $state): bool
+    {
+        return $this->open($chatId, $streamId)
+            && $this->emit($chatId, ['type' => 'stream.step', 'stream' => $streamId, 'step' => $stepId, 'title' => $title, 'state' => $state->value]);
+    }
+
+    /** The stop frame carries the final text (the text so far when none is given) and the id of the message the stream became. */
+    public function stopStream(string $chatId, string $streamId, ?string $finalText = null, ?string $feedback = null): bool
+    {
+        if (!$this->open($chatId, $streamId)) {
+            return false;
+        }
+        $text = $finalText ?? $this->streams[$streamId]['text'];
+        unset($this->streams[$streamId]);
+        return $this->emit($chatId, ['type' => 'stream.stop', 'stream' => $streamId, 'text' => $text, 'message' => 'm' . $this->next++]);
+    }
+
+    private function open(string $chatId, string $streamId): bool
+    {
+        return ($this->streams[$streamId]['chat'] ?? null) === $chatId;
+    }
+
+    /**
+     * Delivers a frame of a chat; false when the chat is not known to the application.
+     *
+     * @param array<string, mixed> $frame
+     */
+    private function emit(string $chatId, array $frame): bool
+    {
+        if ($this->addresses($chatId) === null) {
+            return false;
+        }
+        $this->deliver($chatId, $frame);
+        return true;
     }
 
     public function typing(string $chatId): void

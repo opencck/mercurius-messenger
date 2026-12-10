@@ -35,7 +35,7 @@ final class RoutingMessengerTest extends TestCase
 
     public function testOptionalInterfacesFallBackForChannelsWithoutThem(): void
     {
-        $routing = new RoutingMessenger($this->channelWith(4096), ['ws:' => new WebsocketMessenger()]);
+        $routing = new RoutingMessenger($this->channelWith(4096), ['ws:' => $this->channelWith(2000)]);
 
         self::assertFalse($routing->react('ws:p1', 'm1', '👀'));
         self::assertFalse($routing->unreact('ws:p1', 'm1', '👀'));
