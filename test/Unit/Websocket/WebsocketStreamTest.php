@@ -137,15 +137,15 @@ final class WebsocketStreamTest extends TestCase
         $long = str_repeat('я', WebsocketMessenger::TEXT_MAX + 10);
 
         $id = (string) $messenger->startStream('ws:p1', null, $long);
-        // the answer does not fit one message: the stream ends with what it showed and the caller sends the answer
-        // as messages, as with Slack
+        // the answer does not fit one message: the stream ends empty (the draft would show twice) and the caller sends
+        // the answer as messages, as with Slack
         self::assertFalse($messenger->stopStream('ws:p1', $id, $long));
 
         $start = $client->frames[0]['text'];
         $stop = $client->frames[1];
         self::assertIsString($start);
         self::assertSame(WebsocketMessenger::TEXT_MAX, mb_strlen($start));
-        self::assertSame(['stream.stop', $start, null], [$stop['type'], $stop['text'], $stop['message']]);
+        self::assertSame(['stream.stop', '', null], [$stop['type'], $stop['text'], $stop['message']]);
         self::assertFalse($messenger->appendStream('ws:p1', $id, 'x'), 'the stream is closed');
     }
 

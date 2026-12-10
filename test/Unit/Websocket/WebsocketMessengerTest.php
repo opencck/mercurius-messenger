@@ -482,4 +482,36 @@ final class WebsocketMessengerTest extends TestCase
         self::assertSame(1, $recorded[0][1]['seq']);
         self::assertSame(['type' => 'delete', 'id' => 'm1', 'chat' => 'ws:p1', 'seq' => 2], $recorded[1][1]);
     }
+
+    /** spec: brief/client-app.md#досылка-и-квитанции — ids of messages outlive the process in the history */
+    public function testMessageIdsDifferBetweenProcesses(): void
+    {
+        $one = new WebsocketMessenger();
+        $two = new WebsocketMessenger();
+
+        self::assertNotSame($one->send(new OutgoingMessage('ws:p1', 'a'))->messageId, $two->send(new OutgoingMessage('ws:p1', 'a'))->messageId);
+        $first = $one->receive('ws:p1', 'p1', null, self::frame('x'));
+        $second = $two->receive('ws:p1', 'p1', null, self::frame('x'));
+        self::assertInstanceOf(IncomingMessage::class, $first);
+        self::assertInstanceOf(IncomingMessage::class, $second);
+        self::assertNotSame($first->messageId, $second->messageId);
+    }
+
+    /** spec: brief/client-app.md#протокол-клиентского-приложения — the question is seen live by the chat, like the answer */
+    public function testAMemberMessageIsAChatEventWithoutTheClientId(): void
+    {
+        [$messenger, $p1, $p2, $p3] = self::sharedChat();
+        $incoming = $messenger->receive('ws:p1', 'p1', 'Рома', self::frame('вопрос', 'ws:c7', 'x1'));
+        self::assertInstanceOf(IncomingMessage::class, $incoming);
+
+        $messenger->published($incoming, 7);
+
+        $event = ['type' => 'message', 'id' => $incoming->messageId, 'from' => 'p1', 'member' => 7, 'name' => 'Рома',
+            'text' => 'вопрос', 'reply_to' => null, 'files' => [], 'chat' => 'ws:c7', 'seq' => 1];
+        self::assertSame($event, end($p2->frames));
+        self::assertSame($event, end($p1->frames), 'the other devices of the sender see it too');
+        self::assertSame([], $p3->frames);
+        self::assertSame([$event], $messenger->since('ws:c7', 0, $messenger->epoch()));
+        self::assertStringNotContainsString('x1', (string) json_encode(end($p2->frames)));
+    }
 }

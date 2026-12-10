@@ -72,6 +72,8 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     /** @var array<string, array{chat: string, sender: string}> the chat of a press and the presser's address, by its id */
     private array $presses = [];
     private int $next = 1;
+    /** a random tag of this process in the ids of messages */
+    private readonly string $tag;
     /** @var array<string, array{chat: string, text: string}> open streams by id: their chat and the text so far */
     private array $streams = [];
     /** @var array<string, array{ack: string, at: int}> receipts by chat, sender and client_id, the oldest first */
@@ -108,6 +110,18 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     ) {
         $this->ring = $ring ?? new EventRing();
         $this->clock = $clock ?? static fn(): int => time();
+        $this->tag = bin2hex(random_bytes(4));
+    }
+
+    /**
+     * The id of a message, a stream or a client's message: unique across processes, since the application keeps a
+     * history of chats that outlives this one.
+     *
+     * spec: brief/client-app.md#досылка-и-квитанции
+     */
+    private function newId(string $kind): string
+    {
+        return $kind . $this->tag . '-' . $this->next++;
     }
 
     /**
@@ -252,7 +266,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
             throw new InvalidArgumentException('message: text or files');
         }
         $replyTo = self::str($data, 'reply_to');
-        $id = 'c' . $this->next++;
+        $id = $this->newId('c');
         if ($repeatKey !== null) {
             $this->remember($repeatKey, $id);
         }
@@ -318,7 +332,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         if ($tooLong !== null) {
             return $tooLong;
         }
-        $id = 'm' . $this->next++;
+        $id = $this->newId('m');
         $this->deliver($message->chatId, [
             'type' => 'message',
             'id' => $id,
@@ -370,14 +384,14 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
 
     public function sendMedia(string $chatId, MediaKind $kind, string $fileName, string $content, ?string $caption = null, ?string $threadId = null): SendResult
     {
-        $id = 'm' . $this->next++;
+        $id = $this->newId('m');
         $this->deliver($chatId, ['type' => 'file', 'id' => $id, 'kind' => $kind->value, 'name' => $fileName, 'caption' => $caption, 'content_base64' => base64_encode($content)]);
         return SendResult::ok($id);
     }
 
     public function sendLocation(string $chatId, float $latitude, float $longitude, ?string $threadId = null): SendResult
     {
-        $id = 'm' . $this->next++;
+        $id = $this->newId('m');
         $this->deliver($chatId, ['type' => 'location', 'id' => $id, 'latitude' => $latitude, 'longitude' => $longitude]);
         return SendResult::ok($id);
     }
@@ -390,14 +404,14 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
 
     public function sendContact(string $chatId, string $phone, string $firstName, ?string $lastName = null, ?string $threadId = null): SendResult
     {
-        $id = 'm' . $this->next++;
+        $id = $this->newId('m');
         $this->deliver($chatId, ['type' => 'contact', 'id' => $id, 'phone' => $phone, 'first_name' => $firstName, 'last_name' => $lastName]);
         return SendResult::ok($id);
     }
 
     public function sendPoll(string $chatId, string $question, array $options, bool $anonymous = true, bool $multiple = false, ?string $threadId = null): SendResult
     {
-        $id = 'm' . $this->next++;
+        $id = $this->newId('m');
         $this->deliver($chatId, ['type' => 'poll', 'id' => $id, 'question' => $question, 'options' => $options, 'multiple' => $multiple]);
         return SendResult::ok($id);
     }
@@ -429,7 +443,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
             // the oldest stream is closed with what it gathered, so its clients do not keep an unfinished answer
             $this->stopStream($this->streams[$oldest]['chat'], $oldest);
         }
-        $id = 'st' . $this->next++;
+        $id = $this->newId('st');
         $text = mb_substr($text, 0, self::TEXT_MAX);
         $this->streams[$id] = ['chat' => $chatId, 'text' => $text];
         $this->emit($chatId, ['type' => 'stream.start', 'stream' => $id, 'text' => $text]);
@@ -464,11 +478,12 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         $sofar = $this->streams[$streamId]['text'];
         unset($this->streams[$streamId]);
         if ($finalText !== null && mb_strlen($finalText) > self::TEXT_MAX) {
-            $this->emit($chatId, ['type' => 'stream.stop', 'stream' => $streamId, 'text' => $sofar, 'message' => null]);
+            // the draft is not left on the screen: the answer follows as messages
+            $this->emit($chatId, ['type' => 'stream.stop', 'stream' => $streamId, 'text' => '', 'message' => null]);
             return false;
         }
         $text = $finalText ?? $sofar;
-        return $this->emit($chatId, ['type' => 'stream.stop', 'stream' => $streamId, 'text' => $text, 'message' => 'm' . $this->next++]);
+        return $this->emit($chatId, ['type' => 'stream.stop', 'stream' => $streamId, 'text' => $text, 'message' => $this->newId('m')]);
     }
 
     private function open(string $chatId, string $streamId): bool
@@ -557,6 +572,30 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     }
 
     /**
+     * A message of a member the application accepted becomes an event of its chat: the other members and the sender's
+     * other devices see the question as they see the answer. The client_id stays in the sender's receipt.
+     *
+     * spec: brief/client-app.md#протокол-клиентского-приложения
+     */
+    public function published(IncomingMessage $message, int $memberId): void
+    {
+        $files = [];
+        foreach ($message->attachments as $attachment) {
+            $files[] = ['name' => $attachment->fileName, 'mime' => $attachment->mimeType, 'size' => $attachment->size];
+        }
+        $this->deliver($message->chatId, [
+            'type' => 'message',
+            'id' => $message->messageId,
+            'from' => $message->userId,
+            'member' => $memberId,
+            'name' => $message->displayName,
+            'text' => $message->text,
+            'reply_to' => $message->replyToMessageId,
+            'files' => $files,
+        ]);
+    }
+
+    /**
      * A frame of a chat: numbered, kept in the ring, passed to the recorder and sent to every address of the chat.
      *
      * @param array<string, mixed> $frame
@@ -573,7 +612,11 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         $text = $this->encode($frame + ['chat' => $chatId, 'seq' => $this->ring->last($chatId) + 1]);
         $numbered = $this->ring->push($chatId, $frame);
         if ($this->recorder !== null) {
-            ($this->recorder)($chatId, $numbered);
+            // a history that fails to keep a frame must not keep it from the chat
+            try {
+                ($this->recorder)($chatId, $numbered);
+            } catch (\Throwable) {
+            }
         }
         foreach ($addresses as $address) {
             $this->sendTo($address, $text, true);
