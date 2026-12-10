@@ -46,12 +46,14 @@ use Mercurius\Messenger\SendResult;
  * the answer as it is written: `stream.start` / `stream.delta` (stream, text), `stream.step` (stream, step, title,
  * state), `stream.stop` (stream, text, message — the id of the message the stream became) and `status` (working or
  * idle). They are chat events like the others: numbered, kept in the ring and recorded.
- * From the client: `message` (chat, client_id, text, reply_to, files: [{name, mime, content_base64}]) and `callback`
- * (chat, data, message_id); without `chat` the frame belongs to the personal chat.
+ * From the client: `message` (chat, client_id, text, reply_to, files: [{name, mime, content_base64}] or [{file_id}] — a
+ * file that came apart, see `keepUpload()`) and `callback` (chat, data, message_id); without `chat` the frame belongs to
+ * the personal chat.
  *
  * spec: brief/client-app.md#чаты-клиентского-приложения
  * spec: brief/client-app.md#досылка-и-квитанции
  * spec: brief/client-app.md#протокол-клиентского-приложения
+ * spec: brief/client-app.md#файлы-клиентского-приложения
  */
 final class WebsocketMessenger implements Messenger, PollMessenger, ContactMessenger, LocationMessenger, \Mercurius\Messenger\ChatTypes, AnswerStreamMessenger, SessionStatusMessenger
 {
@@ -69,6 +71,8 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     /** @var array<string, string> files the clients sent, by id, the oldest first */
     private array $files = [];
     private int $fileBytes = 0;
+    /** @var array<string, array{name: string, mime: ?string, at: int}> files that came apart from a message, not yet named in one */
+    private array $uploads = [];
     /** @var array<string, array{chat: string, sender: string}> the chat of a press and the presser's address, by its id */
     private array $presses = [];
     private int $next = 1;
@@ -93,6 +97,9 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     public const REPEAT_TTL = 86_400;
     /** streams open at once; the oldest is forgotten past it */
     public const STREAMS_MAX = 100;
+    /** how long a file that came apart waits for its message (seconds), and how many wait at once */
+    public const UPLOAD_TTL = 300;
+    public const UPLOADS_MAX = 1000;
     /** a chat address or a client_id from a client: short and plain */
     private const CHAT_PATTERN = '/^ws:[A-Za-z0-9_-]{1,64}$/D';
     private const CLIENT_ID_PATTERN = '/^[A-Za-z0-9_-]{1,64}$/D';
@@ -534,9 +541,42 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         );
     }
 
+    /**
+     * A file that came apart from its message (the application takes it over HTTP): kept with the other files the
+     * clients sent, and named once in a message as `{"file_id": <id>}` within `UPLOAD_TTL`; after that, or once the
+     * bound of all files pushes it out, it is forgotten.
+     *
+     * spec: brief/client-app.md#файлы-клиентского-приложения
+     * @throws InvalidArgumentException a file larger than a file of this channel
+     */
+    public function keepUpload(string $name, ?string $mime, string $bytes): string
+    {
+        if (\strlen($bytes) > self::UPLOAD_MAX) {
+            throw new InvalidArgumentException('file: too large');
+        }
+        $now = ($this->clock)();
+        while (($old = array_key_first($this->uploads)) !== null && ($now - $this->uploads[$old]['at'] > self::UPLOAD_TTL || \count($this->uploads) >= self::UPLOADS_MAX)) {
+            $this->forgetFile($old);
+            unset($this->uploads[$old]);
+        }
+        $id = self::PREFIX . $this->newId('u');
+        $this->uploads[$id] = ['name' => self::fileName($name), 'mime' => $mime, 'at' => $now];
+        $this->store($id, $bytes);
+        return $id;
+    }
+
     /** @param array<array-key, mixed> $file */
     private function keep(array $file): Attachment
     {
+        if (\array_key_exists('file_id', $file)) {
+            $id = self::str($file, 'file_id');
+            $upload = $id === null ? null : ($this->uploads[$id] ?? null);
+            if ($id === null || $upload === null || !isset($this->files[$id]) || ($this->clock)() - $upload['at'] > self::UPLOAD_TTL) {
+                throw new InvalidArgumentException('file_id: unknown or used');
+            }
+            unset($this->uploads[$id]);
+            return new Attachment(self::kindOfMime($upload['mime']), $id, $upload['name'], $upload['mime'], \strlen($this->files[$id]));
+        }
         $given = self::str($file, 'name');
         $content = self::str($file, 'content_base64');
         if ($given === null || $content === null) {
@@ -546,23 +586,46 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         if ($bytes === false) {
             throw new InvalidArgumentException('file: content_base64');
         }
-        $name = basename(str_replace('\\', '/', $given));
         $mime = self::str($file, 'mime');
-        $id = self::PREFIX . 'f' . $this->next++;
+        // the id outlives this process in the history of the application, like the ids of messages
+        $id = self::PREFIX . $this->newId('f');
+        $this->store($id, $bytes);
+        return new Attachment(self::kindOfMime($mime), $id, self::fileName($given), $mime, \strlen($bytes));
+    }
+
+    /** Keeps the bytes of a file; past the bound of all files the oldest are forgotten. */
+    private function store(string $id, string $bytes): void
+    {
         $this->files[$id] = $bytes;
         $this->fileBytes += \strlen($bytes);
-        while ($this->fileBytes > $this->filesMax && \count($this->files) > 1) {
-            $oldest = array_key_first($this->files);
-            $this->fileBytes -= \strlen($this->files[$oldest]);
-            unset($this->files[$oldest]);
+        // the file just kept stays, even alone over the bound
+        while ($this->fileBytes > $this->filesMax && ($oldest = array_key_first($this->files)) !== null && $oldest !== $id) {
+            $this->forgetFile($oldest);
         }
-        $kind = match (true) {
+    }
+
+    private function forgetFile(string $id): void
+    {
+        if (isset($this->files[$id])) {
+            $this->fileBytes -= \strlen($this->files[$id]);
+            unset($this->files[$id]);
+        }
+    }
+
+    private static function fileName(string $given): string
+    {
+        $name = basename(str_replace('\\', '/', $given));
+        return $name === '' ? 'file' : $name;
+    }
+
+    private static function kindOfMime(?string $mime): AttachmentKind
+    {
+        return match (true) {
             $mime !== null && str_starts_with($mime, 'image/') => AttachmentKind::Photo,
             $mime !== null && str_starts_with($mime, 'audio/') => AttachmentKind::Audio,
             $mime !== null && str_starts_with($mime, 'video/') => AttachmentKind::Video,
             default => AttachmentKind::Document,
         };
-        return new Attachment($kind, $id, $name === '' ? 'file' : $name, $mime, \strlen($bytes));
     }
 
     /** @param array<array-key, mixed> $data */
@@ -581,7 +644,8 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     {
         $files = [];
         foreach ($message->attachments as $attachment) {
-            $files[] = ['name' => $attachment->fileName, 'mime' => $attachment->mimeType, 'size' => $attachment->size];
+            // the id lets a client of the chat ask the application for the file
+            $files[] = ['name' => $attachment->fileName, 'mime' => $attachment->mimeType, 'size' => $attachment->size, 'file' => $attachment->fileId];
         }
         $this->deliver($message->chatId, [
             'type' => 'message',

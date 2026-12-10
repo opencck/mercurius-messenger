@@ -514,4 +514,58 @@ final class WebsocketMessengerTest extends TestCase
         self::assertSame([$event], $messenger->since('ws:c7', 0, $messenger->epoch()));
         self::assertStringNotContainsString('x1', (string) json_encode(end($p2->frames)));
     }
+
+    /** spec: brief/client-app.md#файлы-клиентского-приложения — a file that came over HTTP is named in the message by its id */
+    public function testAnUploadedFileGoesWithAMessageOnce(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $id = $messenger->keepUpload('../../отчёт.pdf', 'application/pdf', '%PDF-1');
+
+        $message = $messenger->receive('ws:p1', 'p1', 'Рома', json_encode(['type' => 'message', 'text' => '', 'files' => [['file_id' => $id]]], JSON_THROW_ON_ERROR));
+
+        self::assertInstanceOf(IncomingMessage::class, $message);
+        self::assertCount(1, $message->attachments);
+        self::assertSame($id, $message->attachments[0]->fileId);
+        self::assertSame('отчёт.pdf', $message->attachments[0]->fileName);
+        self::assertSame('application/pdf', $message->attachments[0]->mimeType);
+        self::assertSame(6, $message->attachments[0]->size);
+        self::assertSame('%PDF-1', $messenger->download($id, 100));
+        foreach ([$id, 'ws:unknown'] as $spent) {
+            try {
+                $messenger->receive('ws:p1', 'p1', 'Рома', json_encode(['type' => 'message', 'files' => [['file_id' => $spent]]], JSON_THROW_ON_ERROR));
+                self::fail('a used or unknown upload is refused: ' . $spent);
+            } catch (\InvalidArgumentException) {
+            }
+        }
+    }
+
+    public function testAnUploadNotUsedInTimeIsForgotten(): void
+    {
+        $now = 1000;
+        $messenger = new WebsocketMessenger(clock: static function () use (&$now): int {
+            return $now;
+        });
+        $id = $messenger->keepUpload('a.txt', null, 'hello');
+        $now += WebsocketMessenger::UPLOAD_TTL + 1;
+
+        $this->expectException(\InvalidArgumentException::class);
+        $messenger->receive('ws:p1', 'p1', null, json_encode(['type' => 'message', 'files' => [['file_id' => $id]]], JSON_THROW_ON_ERROR));
+    }
+
+    public function testFilesOfAPublishedMessageCarryTheirIds(): void
+    {
+        [$messenger, , $p2] = self::sharedChat();
+        $id = $messenger->keepUpload('a.png', 'image/png', 'PNG');
+        $incoming = $messenger->receive('ws:p1', 'p1', 'Рома', json_encode(['type' => 'message', 'chat' => 'ws:c7', 'files' => [['file_id' => $id], ['name' => 'b.txt', 'content_base64' => base64_encode('b')]]], JSON_THROW_ON_ERROR));
+        self::assertInstanceOf(IncomingMessage::class, $incoming);
+
+        $messenger->published($incoming, 7);
+
+        $second = $incoming->attachments[1]->fileId;
+        self::assertSame([
+            ['name' => 'a.png', 'mime' => 'image/png', 'size' => 3, 'file' => $id],
+            ['name' => 'b.txt', 'mime' => null, 'size' => 1, 'file' => $second],
+        ], end($p2->frames)['files'] ?? null);
+        self::assertStringStartsWith('ws:f', $second);
+    }
 }
