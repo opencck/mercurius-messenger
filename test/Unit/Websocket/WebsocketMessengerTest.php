@@ -115,7 +115,7 @@ final class WebsocketMessengerTest extends TestCase
         self::assertSame('ap:7:y', $press->data);
         self::assertSame('m3', $press->messageId);
         $messenger->answerCallback($press->callbackId, 'Готово');
-        self::assertSame(['type' => 'answer', 'callback_id' => $press->callbackId, 'text' => 'Готово', 'alert' => false, 'chat' => 'ws:p1', 'seq' => 1], $client->frames[1]);
+        self::assertSame(['type' => 'answer', 'callback_id' => $press->callbackId, 'text' => 'Готово', 'alert' => false, 'chat' => 'ws:p1'], $client->frames[1], 'an answer is not a chat event: no seq');
     }
 
     public function testBadFramesAreRefused(): void
@@ -418,6 +418,51 @@ final class WebsocketMessengerTest extends TestCase
         self::assertSame([2, 3], array_column($missed, 'seq'));
         self::assertSame($client->frames[1], $missed[0], 'the same frame as was sent');
         self::assertNull($messenger->since('ws:p1', 1, 'another epoch'), 'a restart needs a snapshot');
+    }
+
+    public function testTheAnswerToAPressInASharedChatReachesOnlyThePresser(): void
+    {
+        [$messenger, $p1, $p2] = self::sharedChat();
+        $recorded = [];
+        $messenger->useRecorder(static function (string $chatId, array $frame) use (&$recorded): void {
+            $recorded[] = $frame;
+        });
+
+        $press = $messenger->receive('ws:p1', 'p1', null, '{"type":"callback","data":"ap:7:y","chat":"ws:c7"}');
+        self::assertInstanceOf(IncomingCallback::class, $press);
+        self::assertSame('ws:c7', $press->chatId);
+        $messenger->answerCallback($press->callbackId, 'Готово');
+
+        self::assertSame([['type' => 'answer', 'callback_id' => $press->callbackId, 'text' => 'Готово', 'alert' => false, 'chat' => 'ws:c7']], $p1->frames);
+        self::assertSame([], $p2->frames, 'another member never sees the answer');
+        self::assertSame([], $messenger->since('ws:c7', 0, $messenger->epoch()), 'nor gets it from a replay');
+        self::assertSame([], $recorded, 'nor is it history');
+    }
+
+    public function testTypingReachesTheChatButIsNotAChatEvent(): void
+    {
+        [$messenger, $p1, $p2, $p3] = self::sharedChat();
+        $recorded = [];
+        $messenger->useRecorder(static function (string $chatId, array $frame) use (&$recorded): void {
+            $recorded[] = $frame;
+        });
+
+        $messenger->typing('ws:c7');
+        $messenger->send(new OutgoingMessage('ws:c7', 'готово'));
+
+        foreach ([$p1, $p2] as $member) {
+            self::assertSame(['type' => 'typing', 'chat' => 'ws:c7'], $member->frames[0] ?? null);
+            self::assertSame(1, $member->frames[1]['seq'] ?? null, 'typing takes no number');
+        }
+        self::assertSame([], $p3->frames);
+        self::assertSame(['message'], array_column($recorded, 'type'));
+        self::assertSame(['message'], array_column($messenger->since('ws:c7', 0, $messenger->epoch()) ?? [], 'type'));
+
+        $away = new WebsocketMessenger();
+        $away->typing('ws:p1');
+        $late = self::connection();
+        $away->attach('ws:p1', $late);
+        self::assertSame([], $late->frames, 'typing does not wait in the outbox');
     }
 
     public function testRecorderSeesEveryChatFrameEvenWhenNobodyIsConnected(): void

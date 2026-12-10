@@ -32,8 +32,10 @@ use Mercurius\Messenger\SendResult;
  * under an address waits in a bounded outbox of that address.
  *
  * Every frame of a chat carries `chat` and `seq` (its number in the chat) and is kept in an `EventRing`, so a client
- * that reconnects asks `since()` for what it missed. The receipt `ack` is not a chat event: it goes only to the
- * sender's own connections, and a repeated `client_id` gets the first receipt again instead of a second message.
+ * that reconnects asks `since()` for what it missed. Three frames are not chat events and carry `chat` without
+ * `seq`: the receipt `ack` and the `answer` to a press go only to the sender's own connections, `typing` to every
+ * address of the chat but never into the ring or the history. A repeated `client_id` gets the first receipt again
+ * instead of a second message.
  *
  * To the client: `message` (id, text, parse_mode, buttons, reply_to), `edit`, `delete`, `answer` (to a press),
  * `file`, `location`, `contact`, `poll`, `typing`, `ack` (the id of the client's message, `chat`, `clientId`).
@@ -59,7 +61,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     /** @var array<string, string> files the clients sent, by id, the oldest first */
     private array $files = [];
     private int $fileBytes = 0;
-    /** @var array<string, string> the chat of a press, by its id */
+    /** @var array<string, array{chat: string, sender: string}> the chat of a press and the presser's address, by its id */
     private array $presses = [];
     private int $next = 1;
     /** @var array<string, array{ack: string, at: int}> receipts by chat, sender and client_id, the oldest first */
@@ -177,6 +179,8 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         if (!\is_array($data)) {
             throw new InvalidArgumentException('a frame is an object');
         }
+        // the sender's personal address: receipts and answers to presses go only there
+        $sender = $chatId;
         if (\array_key_exists('chat', $data)) {
             $chat = $data['chat'];
             if (!\is_string($chat) || preg_match(self::CHAT_PATTERN, $chat) !== 1) {
@@ -191,7 +195,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
                 throw new InvalidArgumentException('callback: data');
             }
             $id = self::PREFIX . 'cb' . $this->next++;
-            $this->presses[$id] = $chatId;
+            $this->presses[$id] = ['chat' => $chatId, 'sender' => $sender];
             if (\count($this->presses) > 1000) {
                 unset($this->presses[array_key_first($this->presses)]);
             }
@@ -207,7 +211,6 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
                 throw new InvalidArgumentException('client_id: up to 64 of A-Z a-z 0-9 _ -');
             }
         }
-        $sender = self::PREFIX . $userId;
         // spec: brief/client-app.md#досылка-и-квитанции — the key is the chat, the member and the client's number
         $repeatKey = $clientId === null ? null : $chatId . "\0" . $userId . "\0" . $clientId;
         if ($repeatKey !== null) {
@@ -284,9 +287,8 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         }
         unset($this->repeats[$key]);
         $this->repeats[$key] = ['ack' => $ack, 'at' => $now];
-        $over = \count($this->repeats) - self::REPEATS_MAX;
-        if ($over > 0) {
-            $this->repeats = \array_slice($this->repeats, $over, null, true);
+        if (\count($this->repeats) > self::REPEATS_MAX) {
+            unset($this->repeats[array_key_first($this->repeats)]);
         }
     }
 
@@ -328,10 +330,13 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
 
     public function answerCallback(string $callbackId, ?string $text = null, bool $alert = false): void
     {
-        $chatId = $this->presses[$callbackId] ?? null;
+        $press = $this->presses[$callbackId] ?? null;
         unset($this->presses[$callbackId]);
-        if ($chatId !== null) {
-            $this->deliver($chatId, ['type' => 'answer', 'callback_id' => $callbackId, 'text' => $text, 'alert' => $alert], false);
+        if ($press !== null) {
+            // spec: brief/client-app.md#досылка-и-квитанции — like a receipt, the answer is the presser's only: it is
+            // not a chat event, so other members of a shared chat neither see it nor get it from since()
+            $frame = ['type' => 'answer', 'callback_id' => $callbackId, 'text' => $text, 'alert' => $alert, 'chat' => $press['chat']];
+            $this->sendTo($press['sender'], $this->encode($frame), false);
         }
     }
 
@@ -387,7 +392,11 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
 
     public function typing(string $chatId): void
     {
-        $this->deliver($chatId, ['type' => 'typing'], false);
+        // not a chat event: numbering it would evict real events from the ring during a long turn
+        $text = $this->encode(['type' => 'typing', 'chat' => $chatId]);
+        foreach ($this->addresses($chatId) ?? [] as $address) {
+            $this->sendTo($address, $text, false);
+        }
     }
 
     /** What the kinds resolver says; without one every chat is the private chat of one client. */
@@ -451,10 +460,9 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
      * A frame of a chat: numbered, kept in the ring, passed to the recorder and sent to every address of the chat.
      *
      * @param array<string, mixed> $frame
-     * @param bool $keep whether the frame waits for a client when none is connected
      * @throws JsonException when the frame cannot be encoded; nothing is numbered or kept then
      */
-    private function deliver(string $chatId, array $frame, bool $keep = true): void
+    private function deliver(string $chatId, array $frame): void
     {
         $addresses = $this->addresses($chatId);
         if ($addresses === null) {
@@ -468,7 +476,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
             ($this->recorder)($chatId, $numbered);
         }
         foreach ($addresses as $address) {
-            $this->sendTo($address, $text, $keep);
+            $this->sendTo($address, $text, true);
         }
     }
 
