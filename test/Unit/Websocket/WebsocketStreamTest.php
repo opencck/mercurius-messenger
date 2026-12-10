@@ -129,7 +129,7 @@ final class WebsocketStreamTest extends TestCase
         self::assertFalse($messenger->appendStream('ws:p1', $first, 'x'));
     }
 
-    public function testTheTextsOfStartAndStopAreCapped(): void
+    public function testTheTextOfStartIsCappedAndAFinalTextOverTheLimitIsRefused(): void
     {
         $messenger = new WebsocketMessenger();
         $client = new RecordingConnection();
@@ -137,15 +137,16 @@ final class WebsocketStreamTest extends TestCase
         $long = str_repeat('я', WebsocketMessenger::TEXT_MAX + 10);
 
         $id = (string) $messenger->startStream('ws:p1', null, $long);
-        $messenger->stopStream('ws:p1', $id, $long);
+        // the answer does not fit one message: the stream ends with what it showed and the caller sends the answer
+        // as messages, as with Slack
+        self::assertFalse($messenger->stopStream('ws:p1', $id, $long));
 
         $start = $client->frames[0]['text'];
-        $stop = $client->frames[1]['text'];
-        self::assertSame('stream.stop', $client->frames[1]['type']);
+        $stop = $client->frames[1];
         self::assertIsString($start);
-        self::assertIsString($stop);
         self::assertSame(WebsocketMessenger::TEXT_MAX, mb_strlen($start));
-        self::assertSame(WebsocketMessenger::TEXT_MAX, mb_strlen($stop));
+        self::assertSame(['stream.stop', $start, null], [$stop['type'], $stop['text'], $stop['message']]);
+        self::assertFalse($messenger->appendStream('ws:p1', $id, 'x'), 'the stream is closed');
     }
 
     public function testAnEvictedStreamIsStoppedWithItsText(): void

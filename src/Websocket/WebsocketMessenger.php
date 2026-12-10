@@ -452,16 +452,22 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     }
 
     /**
-     * The stop frame carries the final text (the text so far when none is given), capped like a message, and the id
-     * of the message the stream became.
+     * The stop frame carries the final text (the text so far when none is given) and the id of the message the stream
+     * became. A final text longer than a message does not fit: the stream ends with the text so far and no message,
+     * and false tells the caller to send the answer as messages, as the Slack adapter does.
      */
     public function stopStream(string $chatId, string $streamId, ?string $finalText = null, ?string $feedback = null): bool
     {
         if (!$this->open($chatId, $streamId)) {
             return false;
         }
-        $text = $finalText === null ? $this->streams[$streamId]['text'] : mb_substr($finalText, 0, self::TEXT_MAX);
+        $sofar = $this->streams[$streamId]['text'];
         unset($this->streams[$streamId]);
+        if ($finalText !== null && mb_strlen($finalText) > self::TEXT_MAX) {
+            $this->emit($chatId, ['type' => 'stream.stop', 'stream' => $streamId, 'text' => $sofar, 'message' => null]);
+            return false;
+        }
+        $text = $finalText ?? $sofar;
         return $this->emit($chatId, ['type' => 'stream.stop', 'stream' => $streamId, 'text' => $text, 'message' => 'm' . $this->next++]);
     }
 
