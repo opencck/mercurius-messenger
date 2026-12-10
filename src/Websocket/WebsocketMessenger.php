@@ -424,12 +424,14 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         if ($this->addresses($chatId) === null) {
             return null;
         }
-        $id = 'st' . $this->next++;
         $oldest = array_key_first($this->streams);
         if ($oldest !== null && \count($this->streams) >= self::STREAMS_MAX) {
-            unset($this->streams[$oldest]);
+            // the oldest stream is closed with what it gathered, so its clients do not keep an unfinished answer
+            $this->stopStream($this->streams[$oldest]['chat'], $oldest);
         }
-        $this->streams[$id] = ['chat' => $chatId, 'text' => mb_substr($text, 0, self::TEXT_MAX)];
+        $id = 'st' . $this->next++;
+        $text = mb_substr($text, 0, self::TEXT_MAX);
+        $this->streams[$id] = ['chat' => $chatId, 'text' => $text];
         $this->emit($chatId, ['type' => 'stream.start', 'stream' => $id, 'text' => $text]);
         return $id;
     }
@@ -449,13 +451,16 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
             && $this->emit($chatId, ['type' => 'stream.step', 'stream' => $streamId, 'step' => $stepId, 'title' => $title, 'state' => $state->value]);
     }
 
-    /** The stop frame carries the final text (the text so far when none is given) and the id of the message the stream became. */
+    /**
+     * The stop frame carries the final text (the text so far when none is given), capped like a message, and the id
+     * of the message the stream became.
+     */
     public function stopStream(string $chatId, string $streamId, ?string $finalText = null, ?string $feedback = null): bool
     {
         if (!$this->open($chatId, $streamId)) {
             return false;
         }
-        $text = $finalText ?? $this->streams[$streamId]['text'];
+        $text = $finalText === null ? $this->streams[$streamId]['text'] : mb_substr($finalText, 0, self::TEXT_MAX);
         unset($this->streams[$streamId]);
         return $this->emit($chatId, ['type' => 'stream.stop', 'stream' => $streamId, 'text' => $text, 'message' => 'm' . $this->next++]);
     }

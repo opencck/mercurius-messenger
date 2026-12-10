@@ -53,11 +53,11 @@ final class WebsocketStreamTest extends TestCase
         $next = $messenger->send(new \Mercurius\Messenger\OutgoingMessage('ws:p1', 'after'));
 
         $stop = $client->frames[1];
+        self::assertSame($stop, $recorded[1]);
         self::assertSame('stream.stop', $stop['type']);
         self::assertIsString($stop['message']);
         self::assertNotSame('', $stop['message']);
         self::assertNotSame($stop['message'], $next->messageId);
-        self::assertSame($stop, $recorded[1]);
         self::assertSame(3, $client->frames[2]['seq']);
         // a stopped stream takes no more frames
         self::assertFalse($messenger->appendStream('ws:p1', $id, 'z'));
@@ -127,5 +127,51 @@ final class WebsocketStreamTest extends TestCase
         }
 
         self::assertFalse($messenger->appendStream('ws:p1', $first, 'x'));
+    }
+
+    public function testTheTextsOfStartAndStopAreCapped(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $client = new RecordingConnection();
+        $messenger->attach('ws:p1', $client);
+        $long = str_repeat('я', WebsocketMessenger::TEXT_MAX + 10);
+
+        $id = (string) $messenger->startStream('ws:p1', null, $long);
+        $messenger->stopStream('ws:p1', $id, $long);
+
+        $start = $client->frames[0]['text'];
+        $stop = $client->frames[1]['text'];
+        self::assertSame('stream.stop', $client->frames[1]['type']);
+        self::assertIsString($start);
+        self::assertIsString($stop);
+        self::assertSame(WebsocketMessenger::TEXT_MAX, mb_strlen($start));
+        self::assertSame(WebsocketMessenger::TEXT_MAX, mb_strlen($stop));
+    }
+
+    public function testAnEvictedStreamIsStoppedWithItsText(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $client = new RecordingConnection();
+        $messenger->attach('ws:p1', $client);
+
+        $first = (string) $messenger->startStream('ws:p1', null, 'ab');
+        $messenger->appendStream('ws:p1', $first, 'cd');
+        for ($i = 0; $i < WebsocketMessenger::STREAMS_MAX; $i++) {
+            $messenger->startStream('ws:p1', null, '');
+        }
+
+        $stops = array_values(array_filter(
+            $client->frames,
+            static fn(array $frame): bool => $frame['type'] === 'stream.stop',
+        ));
+        self::assertCount(1, $stops);
+        self::assertSame($first, $stops[0]['stream']);
+        self::assertSame('abcd', $stops[0]['text']);
+        self::assertIsString($stops[0]['message']);
+        // the stop comes before the start of the stream that took its place
+        $stopAt = array_search($stops[0], $client->frames, true);
+        self::assertIsInt($stopAt);
+        self::assertSame('stream.start', $client->frames[$stopAt + 1]['type']);
+        self::assertNotSame($first, $client->frames[$stopAt + 1]['stream']);
     }
 }
