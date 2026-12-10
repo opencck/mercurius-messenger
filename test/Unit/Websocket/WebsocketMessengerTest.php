@@ -630,4 +630,43 @@ final class WebsocketMessengerTest extends TestCase
         $messenger->receive('ws:p1', 'p1', null, json_encode(['type' => 'message', 'files' => [['name' => 'x', 'content_base64' => base64_encode('12345678')]]], JSON_THROW_ON_ERROR));
         self::assertInstanceOf(IncomingMessage::class, $messenger->receive('ws:p1', 'p1', null, self::withUpload($kept)));
     }
+
+    /** spec: brief/client-app.md#чаты-клиентского-приложения — an event of a place goes to the members on line, numbered */
+    public function testAnEventOfAPlaceIsNumberedKeptAndSentOnlyToConnectedReaders(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $recorded = [];
+        $messenger->useRecorder(static function (string $chat, array $frame) use (&$recorded): void {
+            $recorded[] = $chat;
+        });
+        $messenger->useAudience(static fn(string $chatId): ?array => $chatId === 'telegram:-100#5' ? ['ws:p1', 'ws:p2'] : null);
+        $online = self::connection();
+        $messenger->attach('ws:p1', $online);
+
+        $messenger->publish('telegram:-100#5', ['type' => 'message', 'id' => 7, 'text' => 'Привет']);
+        $messenger->publish('telegram:-200', ['type' => 'message', 'id' => 8, 'text' => 'никому']);
+
+        self::assertSame(['type' => 'message', 'id' => 7, 'text' => 'Привет', 'chat' => 'telegram:-100#5', 'seq' => 1], $online->frames[0]);
+        self::assertCount(1, $online->frames);
+        self::assertSame(['telegram:-100#5'], $recorded);
+        $replay = $messenger->since('telegram:-100#5', 0, $messenger->epoch());
+        self::assertNotNull($replay);
+        self::assertSame(7, $replay[0]['id']);
+        // a reader who comes later replays it; nothing waited in the outbox
+        $late = self::connection();
+        $messenger->attach('ws:p2', $late);
+        self::assertSame([], $late->frames);
+    }
+
+    /** spec: brief/client-app.md#чаты-клиентского-приложения — an upload sent into a place is taken once, by its own client */
+    public function testAnUploadIsTakenOnceByItsOwnClient(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $id = $messenger->keepUpload('p1', 'a.txt', 'text/plain', 'abc');
+
+        self::assertNull($messenger->takeUpload('p2', $id));
+        self::assertSame(['name' => 'a.txt', 'mime' => 'text/plain', 'bytes' => 'abc'], $messenger->takeUpload('p1', $id));
+        self::assertNull($messenger->takeUpload('p1', $id));
+        self::assertNull($messenger->takeUpload('p1', 'ws:unknown'));
+    }
 }

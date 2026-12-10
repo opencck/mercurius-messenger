@@ -50,6 +50,9 @@ use Mercurius\Messenger\SendResult;
  * file that came apart, see `keepUpload()`) and `callback` (chat, data, message_id); without `chat` the frame belongs to
  * the personal chat.
  *
+ * The application also shows its clients the places of other messengers: `publish()` makes an event of such a chat,
+ * numbered and replayable like the others, and `takeUpload()` hands it an upload to send there.
+ *
  * spec: brief/client-app.md#чаты-клиентского-приложения
  * spec: brief/client-app.md#досылка-и-квитанции
  * spec: brief/client-app.md#устройство-протокола
@@ -585,6 +588,27 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         return $id;
     }
 
+    /**
+     * The bytes of an upload of this client, taken once instead of being named in a message of this channel: the
+     * application sends them elsewhere (into a place of another messenger). Null — unknown, used, expired or another
+     * client's.
+     *
+     * spec: brief/client-app.md#чаты-клиентского-приложения
+     *
+     * @return array{name: string, mime: ?string, bytes: string}|null
+     */
+    public function takeUpload(string $userId, string $fileId): ?array
+    {
+        $this->pruneUploads();
+        $upload = $this->uploads[$fileId] ?? null;
+        if ($upload === null || $upload['used'] || $upload['user'] !== $userId || ($this->clock)() - $upload['at'] > self::UPLOAD_TTL) {
+            return null;
+        }
+        $this->uploadBytes -= \strlen($upload['bytes']);
+        unset($this->uploads[$fileId]);
+        return ['name' => $upload['name'], 'mime' => $upload['mime'], 'bytes' => $upload['bytes']];
+    }
+
     /** Forgets uploads not named in time and named ones kept long enough. */
     private function pruneUploads(): void
     {
@@ -714,7 +738,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
      * @param array<string, mixed> $frame
      * @throws JsonException when the frame cannot be encoded; nothing is numbered or kept then
      */
-    private function deliver(string $chatId, array $frame): void
+    private function deliver(string $chatId, array $frame, bool $keep = true): void
     {
         $addresses = $this->addresses($chatId);
         if ($addresses === null) {
@@ -732,8 +756,24 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
             }
         }
         foreach ($addresses as $address) {
-            $this->sendTo($address, $text, true);
+            $this->sendTo($address, $text, $keep);
         }
+    }
+
+    /**
+     * An event of a chat of another messenger the application shows its clients (a place of a project in Telegram or
+     * Slack): numbered and kept in the ring like a frame of a chat of this channel, passed to the recorder, and sent to
+     * the addresses the audience resolver gives that are connected now — it does not wait in an outbox: a client that
+     * comes later asks `since()` or reads the history.
+     *
+     * spec: brief/client-app.md#чаты-клиентского-приложения
+     *
+     * @param array<string, mixed> $frame
+     * @throws JsonException when the frame cannot be encoded; nothing is numbered or kept then
+     */
+    public function publish(string $chatId, array $frame): void
+    {
+        $this->deliver($chatId, $frame, false);
     }
 
     /**
