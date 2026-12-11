@@ -42,13 +42,14 @@ use Mercurius\Messenger\SendResult;
  * instead of a second message.
  *
  * To the client: `message` (id, text, parse_mode, buttons, reply_to), `edit`, `delete`, `answer` (to a press),
- * `file`, `location`, `contact`, `poll`, `typing`, `ack` (the id of the client's message, `chat`, `clientId`), and
+ * `file` (with its `kind`), `location`, `contact`, `poll`, `typing`, `ack` (the id of the client's message, `chat`,
+ * `clientId`), `transcript` (message, file, text — what a voice of a member's message said), and
  * the answer as it is written: `stream.start` / `stream.delta` (stream, text), `stream.step` (stream, step, title,
  * state), `stream.stop` (stream, text, message — the id of the message the stream became) and `status` (working or
  * idle). They are chat events like the others: numbered, kept in the ring and recorded.
  * From the client: `message` (chat, client_id, text, reply_to, files: [{name, mime, content_base64}] or [{file_id}] — a
- * file that came apart, see `keepUpload()`) and `callback` (chat, data, message_id); without `chat` the frame belongs to
- * the personal chat.
+ * file that came apart, see `keepUpload()`; a sound may add `voice: true` — the client's recorded voice — and `duration`
+ * in seconds) and `callback` (chat, data, message_id); without `chat` the frame belongs to the personal chat.
  *
  * The application also shows its clients the places of other messengers: `publish()` makes an event of such a chat,
  * numbered and replayable like the others, and `takeUpload()` hands it an upload to send there.
@@ -109,6 +110,11 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     public const UPLOADS_MAX = 1000;
     /** how long such a file is kept once a message named it, for the agent to read (seconds) */
     public const UPLOAD_KEPT = 900;
+    /** the longest voice a client records (seconds), and the longest text of what it said kept in an event */
+    public const VOICE_SECONDS_MAX = 600;
+    public const TRANSCRIPT_MAX = 4000;
+    /** names of files a browser plays as sound */
+    private const SOUNDS = ['mp3', 'm4a', 'ogg', 'oga', 'opus', 'wav', 'flac', 'aac', 'weba'];
     /** a chat address or a client_id from a client: short and plain */
     private const CHAT_PATTERN = '/^ws:[A-Za-z0-9_-]{1,64}$/D';
     private const CLIENT_ID_PATTERN = '/^[A-Za-z0-9_-]{1,64}$/D';
@@ -403,8 +409,18 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         return $this->sendMedia($chatId, MediaKind::Document, $fileName, $content, $caption, $threadId);
     }
 
+    /**
+     * A file of the agent names its kind, so a client shows a voice as a voice message and a sound as a player: a voice
+     * is what the caller sends as one (as a voice message of Telegram, sendVoice); a document that is a sound by its
+     * name is audio.
+     *
+     * spec: brief/client-app.md#голос-в-клиентском-приложении
+     */
     public function sendMedia(string $chatId, MediaKind $kind, string $fileName, string $content, ?string $caption = null, ?string $threadId = null): SendResult
     {
+        if ($kind === MediaKind::Document && \in_array(strtolower(pathinfo($fileName, PATHINFO_EXTENSION)), self::SOUNDS, true)) {
+            $kind = MediaKind::Audio;
+        }
         $id = $this->newId('m');
         $this->deliver($chatId, ['type' => 'file', 'id' => $id, 'kind' => $kind->value, 'name' => $fileName, 'caption' => $caption, 'content_base64' => base64_encode($content)]);
         return SendResult::ok($id);
@@ -625,8 +641,8 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
      * A file of a message, checked and not yet taken: an upload of this client by its id, or an inline file decoded.
      *
      * @param array<array-key, mixed> $file
-     * @param list<array{upload: ?string, name: string, mime: ?string, bytes: string}> $before the files checked before it
-     * @return array{upload: ?string, name: string, mime: ?string, bytes: string}
+     * @param list<array{upload: ?string, name: string, mime: ?string, bytes: string, voice: bool, duration: ?int}> $before the files checked before it
+     * @return array{upload: ?string, name: string, mime: ?string, bytes: string, voice: bool, duration: ?int}
      */
     private function check(array $file, string $userId, array $before): array
     {
@@ -637,7 +653,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
                 || ($this->clock)() - $upload['at'] > self::UPLOAD_TTL || \in_array($id, array_column($before, 'upload'), true)) {
                 throw new InvalidArgumentException('file_id: unknown or used');
             }
-            return ['upload' => $id, 'name' => $upload['name'], 'mime' => $upload['mime'], 'bytes' => $upload['bytes']];
+            return ['upload' => $id, 'name' => $upload['name'], 'mime' => $upload['mime'], 'bytes' => $upload['bytes']] + self::sound($file, $upload['mime']);
         }
         $given = self::str($file, 'name');
         $content = self::str($file, 'content_base64');
@@ -648,10 +664,34 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         if ($bytes === false) {
             throw new InvalidArgumentException('file: content_base64');
         }
-        return ['upload' => null, 'name' => self::fileName($given), 'mime' => self::str($file, 'mime'), 'bytes' => $bytes];
+        $mime = self::str($file, 'mime');
+        return ['upload' => null, 'name' => self::fileName($given), 'mime' => $mime, 'bytes' => $bytes] + self::sound($file, $mime);
     }
 
-    /** @param array{upload: ?string, name: string, mime: ?string, bytes: string} $file a file check() accepted */
+    /**
+     * Whether a file is the client's recorded voice, and how long a sound plays: only a sound (`audio/*`) is either,
+     * a voice for at most VOICE_SECONDS_MAX.
+     *
+     * spec: brief/client-app.md#голос-в-клиентском-приложении
+     *
+     * @param array<array-key, mixed> $file
+     * @return array{voice: bool, duration: ?int}
+     */
+    private static function sound(array $file, ?string $mime): array
+    {
+        $voice = $file['voice'] ?? false;
+        $given = isset($file['duration']);
+        $duration = $given && \is_int($file['duration']) && $file['duration'] >= 1 && $file['duration'] <= self::VOICE_SECONDS_MAX ? $file['duration'] : null;
+        if (!\is_bool($voice) || ($given && $duration === null)) {
+            throw new InvalidArgumentException(sprintf('file: voice is true or false, duration 1 to %d seconds', self::VOICE_SECONDS_MAX));
+        }
+        if (($voice || $duration !== null) && ($mime === null || !str_starts_with(strtolower($mime), 'audio/'))) {
+            throw new InvalidArgumentException('file: only a sound (audio/*) is a voice or has a duration');
+        }
+        return ['voice' => $voice, 'duration' => $duration];
+    }
+
+    /** @param array{upload: ?string, name: string, mime: ?string, bytes: string, voice: bool, duration: ?int} $file a file check() accepted */
     private function keep(array $file): Attachment
     {
         $id = $file['upload'];
@@ -663,7 +703,8 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
             $id = self::PREFIX . $this->newId('f');
             $this->store($id, $file['bytes']);
         }
-        return new Attachment(self::kindOfMime($file['mime']), $id, $file['name'], $file['mime'], \strlen($file['bytes']));
+        $kind = $file['voice'] ? AttachmentKind::Voice : self::kindOfMime($file['mime']);
+        return new Attachment($kind, $id, $file['name'], $file['mime'], \strlen($file['bytes']), $file['duration']);
     }
 
     /** Keeps the bytes of a file; past the bound of all files the oldest are forgotten. */
@@ -718,7 +759,15 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         $files = [];
         foreach ($message->attachments as $attachment) {
             // the id lets a client of the chat ask the application for the file
-            $files[] = ['name' => $attachment->fileName, 'mime' => $attachment->mimeType, 'size' => $attachment->size, 'file' => $attachment->fileId];
+            $file = ['name' => $attachment->fileName, 'mime' => $attachment->mimeType, 'size' => $attachment->size, 'file' => $attachment->fileId, 'kind' => $attachment->kind->value];
+            if ($attachment->duration !== null) {
+                $file['duration'] = $attachment->duration;
+            }
+            if ($attachment->kind === AttachmentKind::Voice) {
+                // spec: brief/client-app.md#голос-в-клиентском-приложении — not recognised yet: a `transcript` event follows
+                $file['transcript'] = null;
+            }
+            $files[] = $file;
         }
         $this->deliver($message->chatId, [
             'type' => 'message',
@@ -730,6 +779,21 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
             'reply_to' => $message->replyToMessageId,
             'files' => $files,
         ]);
+    }
+
+    /**
+     * What a voice of a member's message said, once the application recognised it: an event of the chat `transcript`
+     * (message, file, text), numbered and replayed like the message, so every device of the chat shows the text under
+     * the voice. The text is the caller's, already safe to show; it is cut to TRANSCRIPT_MAX. False — an unknown chat.
+     *
+     * spec: brief/client-app.md#голос-в-клиентском-приложении
+     * ref: references/hermes-agent/tui_gateway/contracts/events.py@e96221f:L794-L813 (VoiceTranscriptPayload,
+     *      voice.transcript) — a voice capture becomes text in an event; there the server records, here the client
+     *      does and the event names the message and the file the text belongs to
+     */
+    public function transcribed(string $chatId, string $messageId, string $fileId, string $text): bool
+    {
+        return $this->emit($chatId, ['type' => 'transcript', 'message' => $messageId, 'file' => $fileId, 'text' => mb_substr($text, 0, self::TRANSCRIPT_MAX)]);
     }
 
     /**

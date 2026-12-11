@@ -52,7 +52,7 @@ $ws->detach('ws:p1', $key);
 ```
 
 来自客户端的帧：`{"type":"message","text":"…","reply_to":"m3","files":[{"name":"a.txt","mime":"text/plain","content_base64":"…"}]}`
-和 `{"type":"callback","data":"…","message_id":"m3"}`。发往客户端的帧：`message`（id、text、parse_mode、buttons、reply_to）、`edit`、`delete`、`answer`、`file`、`location`、`contact`、`poll`、`typing`，以及带有客户端消息 id 的 `ack`。
+和 `{"type":"callback","data":"…","message_id":"m3"}`。发往客户端的帧：`message`（id、text、parse_mode、buttons、reply_to）、`edit`、`delete`、`answer`、`file`、`location`、`contact`、`poll`、`typing`，以及带有客户端消息 id 的 `ack`。声音可以作为客户端录制的语音发来——`"voice":true` 和以秒计的 `"duration"`——并成为语音附件；应用识别出内容后，`transcribed()` 发送 `transcript`（message、file、text）。
 
 ## 主要接口
 

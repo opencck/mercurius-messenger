@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Mercurius\Messenger\Test\Unit\Websocket;
 
+use Mercurius\Messenger\AttachmentKind;
 use Mercurius\Messenger\Button;
+use Mercurius\Messenger\MediaKind;
 use Mercurius\Messenger\ChatType;
 use Mercurius\Messenger\IncomingCallback;
 use Mercurius\Messenger\IncomingMessage;
@@ -563,10 +565,98 @@ final class WebsocketMessengerTest extends TestCase
 
         $second = $incoming->attachments[1]->fileId;
         self::assertSame([
-            ['name' => 'a.png', 'mime' => 'image/png', 'size' => 3, 'file' => $id],
-            ['name' => 'b.txt', 'mime' => null, 'size' => 1, 'file' => $second],
+            ['name' => 'a.png', 'mime' => 'image/png', 'size' => 3, 'file' => $id, 'kind' => 'photo'],
+            ['name' => 'b.txt', 'mime' => null, 'size' => 1, 'file' => $second, 'kind' => 'document'],
         ], end($p2->frames)['files'] ?? null);
         self::assertStringStartsWith('ws:f', $second);
+    }
+
+    /** spec: brief/client-app.md#голос-в-клиентском-приложении — a recorded voice is a voice message, not an audio file */
+    public function testAVoiceOfTheClientIsAVoiceMessageWithItsDuration(): void
+    {
+        [$messenger, , $p2] = self::sharedChat();
+        $id = $messenger->keepUpload('p1', 'voice.webm', 'audio/webm', 'OPUS');
+        $incoming = $messenger->receive('ws:p1', 'p1', 'Рома', json_encode(['type' => 'message', 'chat' => 'ws:c7', 'files' => [
+            ['file_id' => $id, 'voice' => true, 'duration' => 7],
+            ['name' => 'song.mp3', 'mime' => 'audio/mpeg', 'content_base64' => base64_encode('ID3'), 'duration' => 200],
+        ]], JSON_THROW_ON_ERROR));
+        self::assertInstanceOf(IncomingMessage::class, $incoming);
+
+        self::assertSame(AttachmentKind::Voice, $incoming->attachments[0]->kind);
+        self::assertSame(7, $incoming->attachments[0]->duration);
+        self::assertFalse($incoming->attachments[0]->forwarded);
+        self::assertSame(AttachmentKind::Audio, $incoming->attachments[1]->kind);
+        self::assertSame(200, $incoming->attachments[1]->duration);
+
+        $messenger->published($incoming, 7);
+        self::assertSame([
+            ['name' => 'voice.webm', 'mime' => 'audio/webm', 'size' => 4, 'file' => $id, 'kind' => 'voice', 'duration' => 7, 'transcript' => null],
+            ['name' => 'song.mp3', 'mime' => 'audio/mpeg', 'size' => 3, 'file' => $incoming->attachments[1]->fileId, 'kind' => 'audio', 'duration' => 200],
+        ], end($p2->frames)['files'] ?? null);
+    }
+
+    /** spec: brief/client-app.md#голос-в-клиентском-приложении — only a sound is a voice, and not longer than ten minutes */
+    public function testAVoiceThatIsNotASoundOrTooLongIsRefused(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $bad = [
+            ['name' => 'a.png', 'mime' => 'image/png', 'content_base64' => 'UE5H', 'voice' => true],
+            ['name' => 'a.ogg', 'content_base64' => 'T2dn', 'voice' => true],
+            ['name' => 'a.ogg', 'mime' => 'audio/ogg', 'content_base64' => 'T2dn', 'voice' => 'yes'],
+            ['name' => 'a.ogg', 'mime' => 'audio/ogg', 'content_base64' => 'T2dn', 'voice' => true, 'duration' => 601],
+            ['name' => 'a.ogg', 'mime' => 'audio/ogg', 'content_base64' => 'T2dn', 'voice' => true, 'duration' => 0],
+            ['name' => 'a.pdf', 'mime' => 'application/pdf', 'content_base64' => 'UERG', 'duration' => 5],
+        ];
+        $refused = 0;
+        foreach ($bad as $i => $file) {
+            try {
+                $messenger->receive('ws:p1', 'p1', null, json_encode(['type' => 'message', 'files' => [$file]], JSON_THROW_ON_ERROR));
+                self::fail('refused: ' . $i);
+            } catch (\InvalidArgumentException) {
+                $refused++;
+            }
+        }
+        self::assertSame(\count($bad), $refused);
+    }
+
+    /**
+     * spec: brief/client-app.md#голос-в-клиентском-приложении — what a voice said comes to the chat as its own event, after
+     * the message: numbered, replayed, recorded, cut to a bound
+     */
+    public function testATranscriptIsAnEventOfTheChat(): void
+    {
+        [$messenger, $p1, $p2] = self::sharedChat();
+        $recorded = [];
+        $messenger->useRecorder(static function (string $chat, array $frame) use (&$recorded): void {
+            $recorded[] = $frame;
+        });
+
+        self::assertTrue($messenger->transcribed('ws:c7', 'cX-1', 'ws:uX-2', 'привет ' . str_repeat('а', 5000)));
+
+        $event = end($p2->frames);
+        self::assertIsArray($event);
+        self::assertSame('transcript', $event['type'] ?? null);
+        self::assertSame('cX-1', $event['message']);
+        self::assertSame('ws:uX-2', $event['file']);
+        self::assertSame('привет ' . str_repeat('а', WebsocketMessenger::TRANSCRIPT_MAX - 7), $event['text']);
+        self::assertSame($event, end($p1->frames), 'the sender\'s other devices see it too');
+        self::assertSame('transcript', $recorded[0]['type'] ?? null);
+        self::assertSame('transcript', ($messenger->since('ws:c7', 0, $messenger->epoch()) ?? [])[0]['type'] ?? null);
+        self::assertFalse($messenger->transcribed('ws:c999', 'c1', 'f1', 'x'), 'an unknown chat gets nothing');
+    }
+
+    /** spec: brief/client-app.md#голос-в-клиентском-приложении — the client app shows a sound of the agent as a sound */
+    public function testAFileOfTheAgentNamesItsKind(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $client = self::connection();
+        $messenger->attach('ws:p1', $client);
+
+        $messenger->sendMedia('ws:p1', MediaKind::Voice, 'speech.ogg', 'OggS');
+        $messenger->sendFile('ws:p1', 'song.mp3', 'ID3');
+        $messenger->sendFile('ws:p1', 'report.pdf', '%PDF');
+
+        self::assertSame(['voice', 'audio', 'document'], array_map(static fn(array $f): mixed => $f['kind'] ?? null, $client->frames));
     }
 
     private static function withUpload(string $id): string

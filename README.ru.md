@@ -54,7 +54,9 @@ $ws->detach('ws:p1', $key);
 
 Кадры клиента: `{"type":"message","text":"…","reply_to":"m3","files":[{"name":"a.txt","mime":"text/plain","content_base64":"…"}]}`
 и `{"type":"callback","data":"…","message_id":"m3"}`. Клиенту: `message` (id, text, parse_mode, buttons, reply_to),
-`edit`, `delete`, `answer`, `file`, `location`, `contact`, `poll`, `typing` и `ack` с номером сообщения клиента.
+`edit`, `delete`, `answer`, `file`, `location`, `contact`, `poll`, `typing` и `ack` с номером сообщения клиента. Звук может
+прийти как записанный клиентом голос — `"voice":true` и `"duration"` в секундах — и становится голосовым вложением;
+`transcribed()` шлёт `transcript` (message, file, text), когда приложение его распознало.
 
 ## Основные интерфейсы
 

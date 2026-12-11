@@ -55,7 +55,9 @@ $ws->detach('ws:p1', $key);
 Frames from the client: `{"type":"message","text":"…","reply_to":"m3","files":[{"name":"a.txt","mime":"text/plain","content_base64":"…"}]}`
 and `{"type":"callback","data":"…","message_id":"m3"}`. To the client: `message` (id, text, parse_mode, buttons,
 reply_to), `edit`, `delete`, `answer`, `file`, `location`, `contact`, `poll`, `typing` and `ack` with the id of the
-client's message.
+client's message. A sound may come as the client's recorded voice — `"voice":true` and `"duration"` in
+seconds — and becomes a voice attachment; `transcribed()` sends `transcript` (message, file, text) once the
+application recognised it.
 
 ## Main interfaces
 
