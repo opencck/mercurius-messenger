@@ -47,7 +47,8 @@ use Mercurius\Messenger\SendResult;
  * the answer as it is written: `stream.start` / `stream.delta` (stream, text), `stream.step` (stream, step, title,
  * state), `stream.stop` (stream, text, message — the id of the message the stream became) and `status` (working or
  * idle). They are chat events like the others: numbered, kept in the ring and recorded.
- * From the client: `message` (chat, client_id, text, reply_to, files: [{name, mime, content_base64}] or [{file_id}] — a
+ * From the client: `message` (chat, client_id, text, reply_to, quote — the piece of the replied message the member
+ * selected, files: [{name, mime, content_base64}] or [{file_id}] — a
  * file that came apart, see `keepUpload()`; a sound may add `voice: true` — the client's recorded voice — and `duration`
  * in seconds) and `callback` (chat, data, message_id); without `chat` the frame belongs to the personal chat.
  *
@@ -65,6 +66,8 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     /** chats of this channel start with it, so a router can tell them from others */
     public const PREFIX = 'ws:';
     public const TEXT_MAX = 65536;
+    /** the longest quote of a reply, in characters: the bound of a quote of Telegram */
+    public const QUOTE_MAX = 1024;
     /** the largest file sent to a client: it goes base64 in one frame */
     public const UPLOAD_MAX = 20_000_000;
 
@@ -293,6 +296,9 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
             throw new InvalidArgumentException('message: text or files');
         }
         $replyTo = self::str($data, 'reply_to');
+        // the piece of the message replied to the member selected, as Telegram's quote: of a reply only, trimmed, bounded
+        $quote = $replyTo === null ? null : self::str($data, 'quote');
+        $quote = $quote === null || trim($quote) === '' ? null : mb_substr(trim($quote), 0, self::QUOTE_MAX);
         $id = $this->newId('c');
         if ($repeatKey !== null) {
             $this->remember($repeatKey, $id);
@@ -313,6 +319,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
             self::PREFIX . $id . ':' . bin2hex(random_bytes(4)),
             attachments: $attachments,
             chatKind: $kind,
+            quote: $quote,
         );
     }
 
@@ -777,6 +784,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
             'name' => $message->displayName,
             'text' => $message->text,
             'reply_to' => $message->replyToMessageId,
+            ...($message->quote === null ? [] : ['quote' => $message->quote]),
             'files' => $files,
         ]);
     }

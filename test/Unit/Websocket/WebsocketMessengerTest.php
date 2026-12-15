@@ -120,6 +120,39 @@ final class WebsocketMessengerTest extends TestCase
         self::assertSame(['type' => 'answer', 'callback_id' => $press->callbackId, 'text' => 'Готово', 'alert' => false, 'chat' => 'ws:p1'], $client->frames[1], 'an answer is not a chat event: no seq');
     }
 
+    public function testAReplyCarriesTheQuoteOfThePieceTheMemberSelected(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $messenger->attach('ws:p1', self::connection());
+
+        $message = $messenger->receive('ws:p1', 'p1', 'Owner', json_encode(['type' => 'message', 'text' => 'почему так?', 'reply_to' => 'm5', 'quote' => "  второй шаг  \n"], JSON_THROW_ON_ERROR));
+        self::assertInstanceOf(IncomingMessage::class, $message);
+        self::assertSame('m5', $message->replyToMessageId);
+        self::assertSame('второй шаг', $message->quote);
+
+        $long = $messenger->receive('ws:p1', 'p1', 'Owner', json_encode(['type' => 'message', 'text' => 'x', 'reply_to' => 'm5', 'quote' => str_repeat('я', 1100)], JSON_THROW_ON_ERROR));
+        self::assertInstanceOf(IncomingMessage::class, $long);
+        self::assertSame(WebsocketMessenger::QUOTE_MAX, mb_strlen((string) $long->quote), 'cut to the bound of a quote of Telegram');
+
+        $alone = $messenger->receive('ws:p1', 'p1', 'Owner', json_encode(['type' => 'message', 'text' => 'x', 'quote' => 'без ответа'], JSON_THROW_ON_ERROR));
+        self::assertInstanceOf(IncomingMessage::class, $alone);
+        self::assertNull($alone->quote, 'a quote is of a reply only');
+    }
+
+    public function testAPublishedReplyShowsItsQuoteToTheChat(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $client = self::connection();
+        $messenger->attach('ws:p1', $client);
+        $message = $messenger->receive('ws:p1', 'p1', 'Owner', json_encode(['type' => 'message', 'text' => 'да', 'reply_to' => 'm5', 'quote' => 'шаг'], JSON_THROW_ON_ERROR));
+        self::assertInstanceOf(IncomingMessage::class, $message);
+
+        $messenger->published($message, 1);
+
+        $frames = array_values(array_filter($client->frames, static fn(array $f): bool => ($f['type'] ?? null) === 'message'));
+        self::assertSame(['m5', 'шаг'], [$frames[0]['reply_to'] ?? null, $frames[0]['quote'] ?? null]);
+    }
+
     public function testBadFramesAreRefused(): void
     {
         $messenger = new WebsocketMessenger();
