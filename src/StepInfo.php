@@ -24,7 +24,7 @@ final class StepInfo
         public readonly string $reason = '',
         /** what similar steps are counted under in one line: the kind or the server of an MCP */
         public readonly string $group = '',
-        /** it may go into one line with its neighbours */
+        /** it may go into one line with the steps beside it */
         public readonly bool $fold = false,
         /** a person allowed it: by the card or by a saved grant */
         public readonly bool $approved = false,
