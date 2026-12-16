@@ -63,7 +63,7 @@ $ws->detach('ws:p1', $key);
 | `RightsMessenger`（可选） | `rights(chatId): ?BotRights`——机器人在群组中的状态、是否能看到所有消息（隐私模式关闭或为管理员）、能否管理和删除话题；失败时返回 null |
 | `PollMessenger`、`ContactMessenger`、`LocationMessenger`（可选） | `sendPoll(chatId, question, options, anonymous, multiple, threadId)`、`sendContact(chatId, phone, firstName, lastName, threadId)`、`sendLocation(chatId, latitude, longitude, threadId)`；用 `instanceof` 检查。`RoutingMessenger` 提供所有这些接口，并对没有它们的消息平台的聊天返回失败 |
 | `Capabilities`、`Formatting` | 消息平台能做什么：编辑、消息长度、按钮及其上限、删除、标记方言（`telegram-html`、`slack-mrkdwn`、`markdown`、`plain`）、发送间隔、带文本的“正在输入”、线程、话题、文件上限；除前三个字段外均有默认值 |
-| `AnswerStreamMessenger`、`ReactionMessenger`、`EphemeralMessenger`、`SessionStatusMessenger`（可选） | 原生流式回复（`startStream`、`appendStream`、运行步骤 `streamStep`、带反馈按钮的 `stopStream`）、对消息的表情回应、仅一人可见的消息、智能体在会话中的状态（`SessionStatus`）；`RoutingMessenger` 全部提供 |
+| `AnswerStreamMessenger`、`ReactionMessenger`、`EphemeralMessenger`、`SessionStatusMessenger`（可选） | 原生流式回复（`startStream`、`appendStream`、运行步骤 `streamStep`（通过可选的 `StepDetailMessenger` 说明步骤内容）、带反馈按钮的 `stopStream`）、对消息的表情回应、仅一人可见的消息、智能体在会话中的状态（`SessionStatus`）；`RoutingMessenger` 全部提供 |
 | `ChatType`、`RepliedMessage`、`ChatMove` | `IncomingMessage` 的规范化部分：私聊、群组或频道；被回复的消息（作者、文本）；获得新 id 的聊天 |
 | `RoutingMessenger` | 多个消息平台之上的一个 `Messenger`：id 以前缀（`ws:`）开头的聊天交给对应消息平台，其余交给默认消息平台；`capabilitiesOf(chatId)` 给出该聊天所属消息平台的能力 |
 | `Testing\MessengerContract` | 每个消息平台都要通过的抽象 PHPUnit 测试；子类实现 `messenger()` 和 `chatId()` |

@@ -19,6 +19,7 @@ final class RoutingMessenger implements
     RightsMessenger,
     FileUploads,
     AnswerStreamMessenger,
+    StepDetailMessenger,
     ReactionMessenger,
     EphemeralMessenger,
     SessionStatusMessenger,
@@ -185,6 +186,14 @@ final class RoutingMessenger implements
     {
         $messenger = $this->of($chatId);
         return $messenger instanceof AnswerStreamMessenger && $messenger->streamStep($chatId, $streamId, $stepId, $title, $state);
+    }
+
+    public function streamStepInfo(string $chatId, string $streamId, string $stepId, string $title, StepState $state, StepInfo $info): bool
+    {
+        $messenger = $this->of($chatId);
+        return $messenger instanceof StepDetailMessenger
+            ? $messenger->streamStepInfo($chatId, $streamId, $stepId, $title, $state, $info)
+            : $messenger instanceof AnswerStreamMessenger && $messenger->streamStep($chatId, $streamId, $stepId, $title, $state);
     }
 
     public function stopStream(string $chatId, string $streamId, ?string $finalText = null, ?string $feedback = null): bool

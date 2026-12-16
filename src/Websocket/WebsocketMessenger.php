@@ -60,7 +60,7 @@ use Mercurius\Messenger\SendResult;
  * spec: brief/client-app.md#устройство-протокола
  * spec: brief/client-app.md#файлы-клиентского-приложения
  */
-final class WebsocketMessenger implements Messenger, PollMessenger, ContactMessenger, LocationMessenger, \Mercurius\Messenger\ChatTypes, AnswerStreamMessenger, SessionStatusMessenger
+final class WebsocketMessenger implements Messenger, PollMessenger, ContactMessenger, LocationMessenger, \Mercurius\Messenger\ChatTypes, AnswerStreamMessenger, \Mercurius\Messenger\StepDetailMessenger, SessionStatusMessenger
 {
     public const NAME = 'ws';
     /** chats of this channel start with it, so a router can tell them from others */
@@ -471,7 +471,9 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
      */
     public function setStatus(string $chatId, ?string $threadId, SessionStatus $status): bool
     {
-        return $this->emit($chatId, ['type' => 'status', 'status' => $status->value]);
+        return $this->emit($chatId, ['type' => 'status', 'status' => $status->value]
+            // when the turn began: the client counts the time of it
+            + ($status === SessionStatus::Working ? ['since' => gmdate('c')] : []));
     }
 
     /**
@@ -509,6 +511,13 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     {
         return $this->open($chatId, $streamId)
             && $this->emit($chatId, ['type' => 'stream.step', 'stream' => $streamId, 'step' => $stepId, 'title' => $title, 'state' => $state->value]);
+    }
+
+    /** spec: brief/client-app.md#подробности-шага — what the step is goes to every reader, its content never does */
+    public function streamStepInfo(string $chatId, string $streamId, string $stepId, string $title, StepState $state, \Mercurius\Messenger\StepInfo $info): bool
+    {
+        return $this->open($chatId, $streamId)
+            && $this->emit($chatId, ['type' => 'stream.step', 'stream' => $streamId, 'step' => $stepId, 'title' => $title, 'state' => $state->value] + $info->toArray());
     }
 
     /**

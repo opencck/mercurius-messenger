@@ -38,6 +38,21 @@ final class WebsocketStreamTest extends TestCase
         self::assertSame('ab', $client->frames[5]['text']);
     }
 
+    /** spec: brief/client-app.md#подробности-шага */
+    public function testAStepTellsWhatItIs(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $client = new RecordingConnection();
+        $messenger->attach('ws:p1', $client);
+        $id = (string) $messenger->startStream('ws:p1', null, '');
+        $info = new \Mercurius\Messenger\StepInfo('write_file', 'edit', 'a.txt', '+1 −0', '', 'edit', false, true, 12);
+
+        self::assertTrue($messenger->streamStepInfo('ws:p1', $id, 't1', 'Write', StepState::Done, $info));
+        $frame = $client->frames[1];
+        self::assertSame(['t1', 'Write', 'done', 'write_file', 'a.txt', 12], [$frame['step'], $frame['title'], $frame['state'], $frame['tool'], $frame['target'], $frame['detail']]);
+        self::assertFalse($messenger->streamStepInfo('ws:p1', 'none', 't1', 'Write', StepState::Done, $info), 'an unknown stream');
+    }
+
     public function testStopMakesAMessageInHistoryOrder(): void
     {
         $messenger = new WebsocketMessenger();
@@ -86,8 +101,14 @@ final class WebsocketStreamTest extends TestCase
         self::assertTrue($messenger->setStatus('ws:p1', null, SessionStatus::Working));
         self::assertTrue($messenger->setStatus('ws:p1', null, SessionStatus::Idle));
 
-        self::assertSame(['type' => 'status', 'status' => 'working', 'chat' => 'ws:p1', 'seq' => 1], $client->frames[0]);
-        self::assertSame('idle', $client->frames[1]['status']);
+        // when the turn began: the client counts its time
+        $working = $client->frames[0] ?? [];
+        $idle = $client->frames[1] ?? [];
+        $since = $working['since'] ?? null;
+        self::assertIsString($since);
+        self::assertMatchesRegularExpression('~^\d{4}-\d\d-\d\dT~', $since);
+        self::assertSame('working', $working['status'] ?? null);
+        self::assertSame(['idle', null], [$idle['status'] ?? null, $idle['since'] ?? null]);
     }
 
     public function testStreamToUnknownChatFails(): void
