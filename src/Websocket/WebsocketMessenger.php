@@ -765,10 +765,11 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     }
 
     /**
-     * Whether a file is the client's recorded voice, and how long a sound plays: only a sound (`audio/*`) is either,
-     * a voice for at most VOICE_SECONDS_MAX.
+     * Whether a file is the client's recorded voice, and how long a sound or a video plays: only a sound (`audio/*`) is
+     * a voice, a sound or a video (`video/*`) has a length, at most VOICE_SECONDS_MAX.
      *
      * spec: brief/client-app.md#голос-в-клиентском-приложении
+     * spec: brief/client-app.md#фото-и-видео-с-камеры — a video taken by the camera of the input
      *
      * @param array<array-key, mixed> $file
      * @return array{voice: bool, duration: ?int}
@@ -781,8 +782,12 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         if (!\is_bool($voice) || ($given && $duration === null)) {
             throw new InvalidArgumentException(sprintf('file: voice is true or false, duration 1 to %d seconds', self::VOICE_SECONDS_MAX));
         }
-        if (($voice || $duration !== null) && ($mime === null || !str_starts_with(strtolower($mime), 'audio/'))) {
-            throw new InvalidArgumentException('file: only a sound (audio/*) is a voice or has a duration');
+        $type = strtolower($mime ?? '');
+        if ($voice && !str_starts_with($type, 'audio/')) {
+            throw new InvalidArgumentException('file: only a sound (audio/*) is a voice');
+        }
+        if ($duration !== null && !str_starts_with($type, 'audio/') && !str_starts_with($type, 'video/')) {
+            throw new InvalidArgumentException('file: only a sound or a video has a duration');
         }
         return ['voice' => $voice, 'duration' => $duration];
     }

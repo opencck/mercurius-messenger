@@ -684,8 +684,11 @@ final class WebsocketMessengerTest extends TestCase
         $incoming = $messenger->receive('ws:p1', 'p1', 'Рома', json_encode(['type' => 'message', 'chat' => 'ws:c7', 'files' => [
             ['file_id' => $id, 'voice' => true, 'duration' => 7],
             ['name' => 'song.mp3', 'mime' => 'audio/mpeg', 'content_base64' => base64_encode('ID3'), 'duration' => 200],
+            // a video taken by the camera of the input (spec: brief/client-app.md#фото-и-видео-с-камеры)
+            ['name' => 'video.webm', 'mime' => 'video/webm', 'content_base64' => base64_encode('VP8'), 'duration' => 12],
         ]], JSON_THROW_ON_ERROR));
         self::assertInstanceOf(IncomingMessage::class, $incoming);
+        self::assertSame([AttachmentKind::Video, 12], [$incoming->attachments[2]->kind, $incoming->attachments[2]->duration]);
 
         self::assertSame(AttachmentKind::Voice, $incoming->attachments[0]->kind);
         self::assertSame(7, $incoming->attachments[0]->duration);
@@ -697,6 +700,7 @@ final class WebsocketMessengerTest extends TestCase
         self::assertSame([
             ['name' => 'voice.webm', 'mime' => 'audio/webm', 'size' => 4, 'file' => $id, 'kind' => 'voice', 'duration' => 7, 'transcript' => null],
             ['name' => 'song.mp3', 'mime' => 'audio/mpeg', 'size' => 3, 'file' => $incoming->attachments[1]->fileId, 'kind' => 'audio', 'duration' => 200],
+            ['name' => 'video.webm', 'mime' => 'video/webm', 'size' => 3, 'file' => $incoming->attachments[2]->fileId, 'kind' => 'video', 'duration' => 12],
         ], end($p2->frames)['files'] ?? null);
     }
 
@@ -711,6 +715,7 @@ final class WebsocketMessengerTest extends TestCase
             ['name' => 'a.ogg', 'mime' => 'audio/ogg', 'content_base64' => 'T2dn', 'voice' => true, 'duration' => 601],
             ['name' => 'a.ogg', 'mime' => 'audio/ogg', 'content_base64' => 'T2dn', 'voice' => true, 'duration' => 0],
             ['name' => 'a.pdf', 'mime' => 'application/pdf', 'content_base64' => 'UERG', 'duration' => 5],
+            ['name' => 'v.webm', 'mime' => 'video/webm', 'content_base64' => 'VlA4', 'voice' => true],
         ];
         $refused = 0;
         foreach ($bad as $i => $file) {
