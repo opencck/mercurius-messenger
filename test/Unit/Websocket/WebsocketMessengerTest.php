@@ -50,6 +50,53 @@ final class WebsocketMessengerTest extends TestCase
         self::assertSame(64_000_000, $capabilities->downloadLimitBytes);
     }
 
+    public function testABigFileFromTheDiskGoesToTheShelfAndItsFrameOnlyNamesIt(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $client = self::connection();
+        $messenger->attach('ws:p1', $client);
+        $path = \sys_get_temp_dir() . \DIRECTORY_SEPARATOR . 'ws-' . \bin2hex(\random_bytes(6));
+        $handle = \fopen($path, 'wb');
+        self::assertNotFalse($handle);
+        \ftruncate($handle, WebsocketMessenger::UPLOAD_MAX + 1);
+        \fclose($handle);
+        try {
+            self::assertFalse($messenger->sendMediaFrom('ws:p1', \Mercurius\Messenger\MediaKind::Video, 'film.mp4', $path)->success, 'nobody keeps it');
+            self::assertSame(0, \count($client->frames));
+
+            /** @var \ArrayObject<int, array{string, string, string, bool}> $kept */
+            $kept = new \ArrayObject();
+            $messenger->useShelf(static function (string $chat, string $id, string $name, string $from) use ($kept, $path): bool {
+                $kept->append([$chat, $id, $name, $from === $path]);
+                return true;
+            }, 2_000_000_000);
+            $sent = $messenger->sendMediaFrom('ws:p1', \Mercurius\Messenger\MediaKind::Video, 'film.mp4', $path, 'Фильм');
+        } finally {
+            \unlink($path);
+        }
+
+        self::assertTrue($sent->success);
+        self::assertSame([['ws:p1', $sent->messageId, 'film.mp4', true]], $kept->getArrayCopy());
+        self::assertSame(['type' => 'file', 'id' => $sent->messageId, 'kind' => 'video', 'name' => 'film.mp4', 'caption' => 'Фильм', 'size' => WebsocketMessenger::UPLOAD_MAX + 1, 'file' => $sent->messageId, 'chat' => 'ws:p1', 'seq' => 1], $client->frames[0]);
+        self::assertSame(2_000_000_000, $messenger->capabilities()->uploadLimitBytes);
+    }
+
+    public function testASmallFileFromTheDiskGoesInItsFrame(): void
+    {
+        $messenger = new WebsocketMessenger();
+        $client = self::connection();
+        $messenger->attach('ws:p1', $client);
+        $path = \sys_get_temp_dir() . \DIRECTORY_SEPARATOR . 'ws-' . \bin2hex(\random_bytes(6));
+        \file_put_contents($path, 'abc');
+        try {
+            self::assertTrue($messenger->sendMediaFrom('ws:p1', \Mercurius\Messenger\MediaKind::Document, 'a.txt', $path)->success);
+        } finally {
+            \unlink($path);
+        }
+        self::assertSame(\base64_encode('abc'), $client->frames[0]['content_base64']);
+        self::assertFalse($messenger->sendMediaFrom('ws:p1', \Mercurius\Messenger\MediaKind::Document, 'a.txt', $path)->success);
+    }
+
     public function testEveryChatIsPrivate(): void
     {
         self::assertSame(\Mercurius\Messenger\ChatType::Private, (new WebsocketMessenger())->kindOf('ws:p1'));

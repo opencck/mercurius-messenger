@@ -19,6 +19,7 @@ use Mercurius\Messenger\SessionStatus;
 use Mercurius\Messenger\SessionStatusMessenger;
 use Mercurius\Messenger\StepState;
 use Mercurius\Messenger\ContactMessenger;
+use Mercurius\Messenger\FileUploads;
 use Mercurius\Messenger\Formatting;
 use Mercurius\Messenger\LocationMessenger;
 use Mercurius\Messenger\PollMessenger;
@@ -26,6 +27,7 @@ use Mercurius\Messenger\IncomingCallback;
 use Mercurius\Messenger\IncomingMessage;
 use Mercurius\Messenger\MediaKind;
 use Mercurius\Messenger\OutgoingMessage;
+use Mercurius\Messenger\SendErrorKind;
 use Mercurius\Messenger\SendResult;
 
 /**
@@ -60,7 +62,7 @@ use Mercurius\Messenger\SendResult;
  * spec: brief/client-app.md#устройство-протокола
  * spec: brief/client-app.md#файлы-клиентского-приложения
  */
-final class WebsocketMessenger implements Messenger, PollMessenger, ContactMessenger, LocationMessenger, \Mercurius\Messenger\ChatTypes, AnswerStreamMessenger, \Mercurius\Messenger\StepDetailMessenger, SessionStatusMessenger
+final class WebsocketMessenger implements Messenger, PollMessenger, ContactMessenger, LocationMessenger, \Mercurius\Messenger\ChatTypes, AnswerStreamMessenger, \Mercurius\Messenger\StepDetailMessenger, SessionStatusMessenger, FileUploads
 {
     public const NAME = 'ws';
     /** chats of this channel start with it, so a router can tell them from others */
@@ -168,6 +170,25 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     {
         $this->kinds = $kinds;
     }
+
+    /**
+     * Where a file too big for a frame is kept for the clients: told its chat, id, name and path, says whether it took
+     * it; without one a file goes whole in its frame and is at most `UPLOAD_MAX`.
+     *
+     * spec: brief/client-app.md#большие-файлы-чатов
+     *
+     * @param Closure(string, string, string, string): bool $shelf
+     * @param int $max the largest file the shelf takes
+     */
+    public function useShelf(Closure $shelf, int $max): void
+    {
+        $this->shelf = $shelf;
+        $this->shelfMax = $max;
+    }
+
+    /** @var (Closure(string, string, string, string): bool)|null */
+    private ?Closure $shelf = null;
+    private int $shelfMax = 0;
 
     /**
      * Called once for every frame of a chat, with its `chat` and `seq`, whether anyone is connected or not, so the
@@ -425,12 +446,46 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
      */
     public function sendMedia(string $chatId, MediaKind $kind, string $fileName, string $content, ?string $caption = null, ?string $threadId = null): SendResult
     {
-        if ($kind === MediaKind::Document && \in_array(strtolower(pathinfo($fileName, PATHINFO_EXTENSION)), self::SOUNDS, true)) {
-            $kind = MediaKind::Audio;
-        }
+        $kind = self::kindOfFile($kind, $fileName);
         $id = $this->newId('m');
         $this->deliver($chatId, ['type' => 'file', 'id' => $id, 'kind' => $kind->value, 'name' => $fileName, 'caption' => $caption, 'content_base64' => base64_encode($content)]);
         return SendResult::ok($id);
+    }
+
+    private static function kindOfFile(MediaKind $kind, string $fileName): MediaKind
+    {
+        return $kind === MediaKind::Document && \in_array(strtolower(pathinfo($fileName, PATHINFO_EXTENSION)), self::SOUNDS, true) ? MediaKind::Audio : $kind;
+    }
+
+    /**
+     * A file from the disk: a small one goes in its frame, a bigger one to the shelf, and its frame names it by `file`
+     * and `size` without the content — the client asks for it apart.
+     *
+     * spec: brief/client-app.md#большие-файлы-чатов
+     */
+    public function sendMediaFrom(string $chatId, MediaKind $kind, string $fileName, string $path, ?string $caption = null, ?string $threadId = null): SendResult
+    {
+        $size = @\filesize($path);
+        if ($size === false) {
+            return SendResult::failed(SendErrorKind::NotFound, 'the file to upload is not readable');
+        }
+        if ($size <= self::UPLOAD_MAX) {
+            $content = @\file_get_contents($path);
+            return $content === false
+                ? SendResult::failed(SendErrorKind::NotFound, 'the file to upload is not readable')
+                : $this->sendMedia($chatId, $kind, $fileName, $content, $caption, $threadId);
+        }
+        $id = $this->newId('m');
+        if ($this->shelf === null || !($this->shelf)($chatId, $id, $fileName, $path)) {
+            return SendResult::failed(SendErrorKind::TooLong, 'the file is too big to be kept for the clients');
+        }
+        $this->deliver($chatId, ['type' => 'file', 'id' => $id, 'kind' => self::kindOfFile($kind, $fileName)->value, 'name' => $fileName, 'caption' => $caption, 'size' => $size, 'file' => $id]);
+        return SendResult::ok($id);
+    }
+
+    public function uploadLimit(): int
+    {
+        return $this->shelf === null ? self::UPLOAD_MAX : \max(self::UPLOAD_MAX, $this->shelfMax);
     }
 
     public function sendLocation(string $chatId, float $latitude, float $longitude, ?string $threadId = null): SendResult
@@ -583,8 +638,8 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
             true,
             formatting: Formatting::Markdown,
             maxButtonDataBytes: self::MAX_BUTTON_DATA_BYTES,
-            // a file goes in one frame, read into memory; an incoming one is kept in memory up to the limit of all files
-            uploadLimitBytes: self::UPLOAD_MAX,
+            // a file goes in one frame or to the shelf; an incoming one is kept in memory up to the limit of all files
+            uploadLimitBytes: $this->uploadLimit(),
             downloadLimitBytes: $this->filesMax,
         );
     }

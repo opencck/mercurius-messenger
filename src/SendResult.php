@@ -22,16 +22,18 @@ final readonly class SendResult
         public ?SendErrorKind $errorKind,
         public ?int $retryAfter,
         public ?string $error,
+        public ?string $fileId = null,
     ) {
     }
 
     /**
      * @param string|null $messageId id of the (first) delivered message
      * @param list<string> $continuationMessageIds ids of the following parts when the text was split
+     * @param string|null $fileId the id `Messenger::download()` takes the sent file by, when the messenger gave one
      */
-    public static function ok(?string $messageId = null, array $continuationMessageIds = []): self
+    public static function ok(?string $messageId = null, array $continuationMessageIds = [], ?string $fileId = null): self
     {
-        return new self(true, $messageId, $continuationMessageIds, null, null, null);
+        return new self(true, $messageId, $continuationMessageIds, null, null, null, $fileId);
     }
 
     /**
