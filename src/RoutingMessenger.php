@@ -18,6 +18,7 @@ final class RoutingMessenger implements
     LocationMessenger,
     RightsMessenger,
     FileUploads,
+    FileDownloads,
     AnswerStreamMessenger,
     StepDetailMessenger,
     ReactionMessenger,
@@ -151,6 +152,17 @@ final class RoutingMessenger implements
     public function download(string $fileId, int $maxBytes): ?string
     {
         return $this->of($fileId)->download($fileId, $maxBytes);
+    }
+
+    /** A channel that gives files only as strings writes what it gives within its own limit. */
+    public function downloadTo(string $fileId, string $path, int $maxBytes): bool
+    {
+        $messenger = $this->of($fileId);
+        if ($messenger instanceof FileDownloads) {
+            return $messenger->downloadTo($fileId, $path, $maxBytes);
+        }
+        $bytes = $messenger->download($fileId, \min($maxBytes, self::IN_MEMORY_MAX));
+        return $bytes !== null && @\file_put_contents($path, $bytes) !== false;
     }
 
     public function sendContact(string $chatId, string $phone, string $firstName, ?string $lastName = null, ?string $threadId = null): SendResult

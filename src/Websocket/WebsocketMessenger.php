@@ -81,7 +81,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     private array $files = [];
     private int $fileBytes = 0;
     /**
-     * @var array<string, array{user: string, name: string, mime: ?string, at: int, bytes: string, used: bool}> files that
+     * @var array<string, array{user: string, name: string, mime: ?string, at: int, bytes: string, size: int, big: bool, used: bool}> files that
      *      came apart from a message, by id, the oldest first: waiting to be named in one, or named and kept for the agent
      */
     private array $uploads = [];
@@ -113,6 +113,8 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     /** how long a file that came apart waits for its message (seconds), and how many are kept at once */
     public const UPLOAD_TTL = 300;
     public const UPLOADS_MAX = 1000;
+    /** seconds a file over UPLOAD_MAX waits to be named in a message */
+    public const BIG_TTL = 21_600;
     /** how long such a file is kept once a message named it, for the agent to read (seconds) */
     public const UPLOAD_KEPT = 900;
     /** the longest voice a client records (seconds), and the longest text of what it said kept in an event */
@@ -499,7 +501,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     {
         // an upload is the agent's to read only once a message named it
         $upload = $this->uploads[$fileId] ?? null;
-        $bytes = $this->files[$fileId] ?? ($upload !== null && $upload['used'] ? $upload['bytes'] : null);
+        $bytes = $this->files[$fileId] ?? ($upload !== null && $upload['used'] && !$upload['big'] ? $upload['bytes'] : null);
         return $bytes === null || \strlen($bytes) > $maxBytes ? null : $bytes;
     }
 
@@ -670,8 +672,25 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
             throw new \OverflowException('uploads: over the budget');
         }
         $id = self::PREFIX . $this->newId('u');
-        $this->uploads[$id] = ['user' => $userId, 'name' => self::fileName($name), 'mime' => $mime, 'at' => ($this->clock)(), 'bytes' => $bytes, 'used' => false];
+        $this->uploads[$id] = ['user' => $userId, 'name' => self::fileName($name), 'mime' => $mime, 'at' => ($this->clock)(), 'bytes' => $bytes, 'size' => $size, 'big' => false, 'used' => false];
         $this->uploadBytes += $size;
+        return $id;
+    }
+
+    /**
+     * A file over `UPLOAD_MAX` that came apart from its message: the application keeps its bytes on the disk, here is
+     * only what a message needs to name it. It waits `BIG_TTL` to be named: the other files of the message may be as big.
+     *
+     * spec: brief/client-app.md#большие-файлы-чатов
+     */
+    public function nameUpload(string $userId, string $name, ?string $mime, int $size): string
+    {
+        $this->pruneUploads();
+        if (\count($this->uploads) >= self::UPLOADS_MAX) {
+            throw new \OverflowException('uploads: over the budget');
+        }
+        $id = self::PREFIX . $this->newId('u');
+        $this->uploads[$id] = ['user' => $userId, 'name' => self::fileName($name), 'mime' => $mime, 'at' => ($this->clock)(), 'bytes' => '', 'size' => $size, 'big' => true, 'used' => false];
         return $id;
     }
 
@@ -682,18 +701,24 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
      *
      * spec: brief/client-app.md#места-мессенджеров-в-клиентском-приложении
      *
-     * @return array{name: string, mime: ?string, bytes: string}|null
+     * @return array{name: string, mime: ?string, bytes: string, big: bool}|null `big` — its bytes are with the application
      */
     public function takeUpload(string $userId, string $fileId): ?array
     {
         $this->pruneUploads();
         $upload = $this->uploads[$fileId] ?? null;
-        if ($upload === null || $upload['used'] || $upload['user'] !== $userId || ($this->clock)() - $upload['at'] > self::UPLOAD_TTL) {
+        if ($upload === null || $upload['used'] || $upload['user'] !== $userId || ($this->clock)() - $upload['at'] > self::ttl($upload)) {
             return null;
         }
         $this->uploadBytes -= \strlen($upload['bytes']);
         unset($this->uploads[$fileId]);
-        return ['name' => $upload['name'], 'mime' => $upload['mime'], 'bytes' => $upload['bytes']];
+        return ['name' => $upload['name'], 'mime' => $upload['mime'], 'bytes' => $upload['bytes'], 'big' => $upload['big']];
+    }
+
+    /** @param array{big: bool, ...} $upload */
+    private static function ttl(array $upload): int
+    {
+        return $upload['big'] ? self::BIG_TTL : self::UPLOAD_TTL;
     }
 
     /** Forgets uploads not named in time and named ones kept long enough. */
@@ -701,7 +726,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
     {
         $now = ($this->clock)();
         foreach ($this->uploads as $id => $upload) {
-            if ($now - $upload['at'] > ($upload['used'] ? self::UPLOAD_KEPT : self::UPLOAD_TTL)) {
+            if ($now - $upload['at'] > ($upload['used'] ? self::UPLOAD_KEPT : self::ttl($upload))) {
                 $this->uploadBytes -= \strlen($upload['bytes']);
                 unset($this->uploads[$id]);
             }
@@ -712,8 +737,8 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
      * A file of a message, checked and not yet taken: an upload of this client by its id, or an inline file decoded.
      *
      * @param array<array-key, mixed> $file
-     * @param list<array{upload: ?string, name: string, mime: ?string, bytes: string, voice: bool, duration: ?int}> $before the files checked before it
-     * @return array{upload: ?string, name: string, mime: ?string, bytes: string, voice: bool, duration: ?int}
+     * @param list<array{upload: ?string, name: string, mime: ?string, bytes: string, size: int, voice: bool, duration: ?int}> $before the files checked before it
+     * @return array{upload: ?string, name: string, mime: ?string, bytes: string, size: int, voice: bool, duration: ?int}
      */
     private function check(array $file, string $userId, array $before): array
     {
@@ -721,10 +746,10 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
             $id = self::str($file, 'file_id');
             $upload = $id === null ? null : ($this->uploads[$id] ?? null);
             if ($id === null || $upload === null || $upload['used'] || $upload['user'] !== $userId
-                || ($this->clock)() - $upload['at'] > self::UPLOAD_TTL || \in_array($id, array_column($before, 'upload'), true)) {
+                || ($this->clock)() - $upload['at'] > self::ttl($upload) || \in_array($id, array_column($before, 'upload'), true)) {
                 throw new InvalidArgumentException('file_id: unknown or used');
             }
-            return ['upload' => $id, 'name' => $upload['name'], 'mime' => $upload['mime'], 'bytes' => $upload['bytes']] + self::sound($file, $upload['mime']);
+            return ['upload' => $id, 'name' => $upload['name'], 'mime' => $upload['mime'], 'bytes' => $upload['bytes'], 'size' => $upload['size']] + self::sound($file, $upload['mime']);
         }
         $given = self::str($file, 'name');
         $content = self::str($file, 'content_base64');
@@ -736,7 +761,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
             throw new InvalidArgumentException('file: content_base64');
         }
         $mime = self::str($file, 'mime');
-        return ['upload' => null, 'name' => self::fileName($given), 'mime' => $mime, 'bytes' => $bytes] + self::sound($file, $mime);
+        return ['upload' => null, 'name' => self::fileName($given), 'mime' => $mime, 'bytes' => $bytes, 'size' => \strlen($bytes)] + self::sound($file, $mime);
     }
 
     /**
@@ -762,7 +787,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
         return ['voice' => $voice, 'duration' => $duration];
     }
 
-    /** @param array{upload: ?string, name: string, mime: ?string, bytes: string, voice: bool, duration: ?int} $file a file check() accepted */
+    /** @param array{upload: ?string, name: string, mime: ?string, bytes: string, size: int, voice: bool, duration: ?int} $file a file check() accepted */
     private function keep(array $file): Attachment
     {
         $id = $file['upload'];
@@ -775,7 +800,7 @@ final class WebsocketMessenger implements Messenger, PollMessenger, ContactMesse
             $this->store($id, $file['bytes']);
         }
         $kind = $file['voice'] ? AttachmentKind::Voice : self::kindOfMime($file['mime']);
-        return new Attachment($kind, $id, $file['name'], $file['mime'], \strlen($file['bytes']), $file['duration']);
+        return new Attachment($kind, $id, $file['name'], $file['mime'], $file['size'], $file['duration']);
     }
 
     /** Keeps the bytes of a file; past the bound of all files the oldest are forgotten. */

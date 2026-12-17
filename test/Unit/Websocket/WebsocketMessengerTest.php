@@ -81,6 +81,31 @@ final class WebsocketMessengerTest extends TestCase
         self::assertSame(2_000_000_000, $messenger->capabilities()->uploadLimitBytes);
     }
 
+    public function testABigUploadIsNamedInAMessageAndItsBytesStayWithTheApplication(): void
+    {
+        $now = 1000;
+        $messenger = new WebsocketMessenger(clock: static function () use (&$now): int {
+            return $now;
+        });
+        $id = $messenger->nameUpload('p1', 'film.mp4', 'video/mp4', 1_500_000_000);
+        $now += WebsocketMessenger::UPLOAD_TTL + 1;
+        $message = $messenger->receive('ws:p1', 'p1', null, (string) \json_encode(['type' => 'message', 'files' => [['file_id' => $id]]]));
+
+        self::assertInstanceOf(\Mercurius\Messenger\IncomingMessage::class, $message);
+        self::assertSame([[$id, 'film.mp4', 1_500_000_000, \Mercurius\Messenger\AttachmentKind::Video]], \array_map(
+            static fn(\Mercurius\Messenger\Attachment $a): array => [$a->fileId, $a->fileName, $a->size, $a->kind],
+            $message->attachments,
+        ));
+        self::assertNull($messenger->download($id, 2_000_000_000));
+
+        $other = $messenger->nameUpload('p1', 'film.mp4', 'video/mp4', 10);
+        self::assertNull($messenger->takeUpload('p2', $other));
+        self::assertTrue($messenger->takeUpload('p1', $other)['big'] ?? null);
+        $late = $messenger->nameUpload('p1', 'film.mp4', 'video/mp4', 10);
+        $now += WebsocketMessenger::BIG_TTL + 1;
+        self::assertNull($messenger->takeUpload('p1', $late));
+    }
+
     public function testASmallFileFromTheDiskGoesInItsFrame(): void
     {
         $messenger = new WebsocketMessenger();
@@ -835,7 +860,7 @@ final class WebsocketMessengerTest extends TestCase
         $id = $messenger->keepUpload('p1', 'a.txt', 'text/plain', 'abc');
 
         self::assertNull($messenger->takeUpload('p2', $id));
-        self::assertSame(['name' => 'a.txt', 'mime' => 'text/plain', 'bytes' => 'abc'], $messenger->takeUpload('p1', $id));
+        self::assertSame(['name' => 'a.txt', 'mime' => 'text/plain', 'bytes' => 'abc', 'big' => false], $messenger->takeUpload('p1', $id));
         self::assertNull($messenger->takeUpload('p1', $id));
         self::assertNull($messenger->takeUpload('p1', 'ws:unknown'));
     }
